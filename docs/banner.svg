@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" role="img" aria-label="Leonida Mod Loader. Supports WinMac only.">
+<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc46b"/><stop offset="1" stop-color="#ee4f8b"/></linearGradient><clipPath id="c"><rect width="1200" height="360" rx="20"/></clipPath></defs>
+<g clip-path="url(#c)"><rect width="1200" height="360" fill="#141225"/>
+<circle cx="940" cy="180" r="130" fill="url(#s)"/><rect x="0" y="214" width="1200" height="3" fill="#141225"/><rect x="0" y="232" width="1200" height="5" fill="#141225"/><rect x="0" y="251" width="1200" height="8" fill="#141225"/><rect x="0" y="274" width="1200" height="12" fill="#141225"/>
+<path d="M700 290H1200M760 312H1140M850 334H1050" stroke="#3fc6c0" stroke-width="3" stroke-linecap="round" opacity=".7"/>
+<g font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<text x="80" y="155" font-size="92" font-weight="800" letter-spacing="-2" fill="#fff6ee">Leonida</text>
+<text x="84" y="212" font-size="44" font-weight="300" letter-spacing="3" fill="#fff6ee">Mod Loader</text>
+<text x="84" y="270" font-size="20" fill="#9d98bd">Supports WinMac only</text></g></g></svg>
