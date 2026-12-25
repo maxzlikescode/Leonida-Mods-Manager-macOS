@@ -697,6 +697,13 @@ final class ModStore: ObservableObject {
                 for (k, v) in extra { env[k] = v }
             }
         }
+        // WinMac's experimental WINMAC_HDR=1 path causes a black screen (drawn=0).
+        // Force SDR unless the user explicitly opts in via WINMAC_ALLOW_HDR=1.
+        if env["WINMAC_ALLOW_HDR"] != "1" {
+            env["WINMAC_HDR"] = "0"
+            env["WINMAC_HDR_MAX_NITS"] = nil
+            env["WINMAC_HDR_PAPER_WHITE"] = nil
+        }
 
         // Ensure the Online overlay only stays active for multiplayer sessions.
         if !context.isMultiplayer {
