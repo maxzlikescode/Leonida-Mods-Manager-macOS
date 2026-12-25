@@ -277,6 +277,43 @@ def main() -> int:
             ),
             "winmac_gpu::mod_bridge::suppresses_mouse()",
         )
+    # 9. Optional: guard F7 first-person toggle so mods (e.g. Kerosene, Homestead) can use F7.
+    if "no_f7_fp" in features and gi.is_file():
+        replace_once(
+            gi,
+            "            // F7 (VK_F7 = 0x76) toggles first-person camera view on press.\n"
+            "            static F7_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);\n"
+            "            let f7 = keys.iter().any(|k| k.virtual_key == 0x76);\n"
+            "            if f7 && !F7_HELD.swap(true, std::sync::atomic::Ordering::AcqRel) {\n"
+            "                crate::settings::toggle_first_person();\n"
+            "            } else if !f7 {\n"
+            "                F7_HELD.store(false, std::sync::atomic::Ordering::Release);\n"
+            "            }\n"
+            "            if f7 {\n"
+            "                keys.retain(|k| k.virtual_key != 0x76);\n"
+            "            }",
+            (
+                "            // F7 (VK_F7 = 0x76) toggles first-person camera view on press, unless disabled\n"
+                "            // (WINMAC_NO_F7_FP=1) so mods like Kerosene or scripts can use F7.\n"
+                "            static F7_DISABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();\n"
+                "            let f7_off = *F7_DISABLED.get_or_init(|| {\n"
+                "                std::env::var(\"WINMAC_NO_F7_FP\").is_ok_and(|v| v == \"1\" || v.eq_ignore_ascii_case(\"true\"))\n"
+                "            });\n"
+                "            if !f7_off {\n"
+                "                static F7_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);\n"
+                "                let f7 = keys.iter().any(|k| k.virtual_key == 0x76);\n"
+                "                if f7 && !F7_HELD.swap(true, std::sync::atomic::Ordering::AcqRel) {\n"
+                "                    crate::settings::toggle_first_person();\n"
+                "                } else if !f7 {\n"
+                "                    F7_HELD.store(false, std::sync::atomic::Ordering::Release);\n"
+                "                }\n"
+                "                if f7 {\n"
+                "                    keys.retain(|k| k.virtual_key != 0x76);\n"
+                "                }\n"
+                "            }"
+            ),
+            "WINMAC_NO_F7_FP",
+        )
     print(f"Patched WinMac NUI bridge in {root}")
     return 0
 

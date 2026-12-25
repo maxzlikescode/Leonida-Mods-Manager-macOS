@@ -1,11 +1,33 @@
+import AppKit
 import SwiftUI
 
-/// Copies WinMac's saves folder into dated backups. It never changes or deletes saves.
+private enum SavesTab: String, CaseIterable, Identifiable {
+    case editor = "Save Editor"
+    case presets = "Save Presets"
+    case backups = "Backups"
+
+    var id: String { rawValue }
+}
+
+/// Manages WinMac save files with three dedicated sections: Save Editor, Save Presets, and Backups.
 struct SavesView: View {
+    @State private var tab: SavesTab = .editor
     @State private var backups: [URL] = []
     @State private var message = ""
     @State private var working = false
     @State private var range = 0
+
+    // Save Editor state
+    @State private var activeSaveURL: URL?
+    @State private var slotName: String = ""
+    @State private var missionTitle: String = ""
+    @State private var completionPct: Double = 0
+    @State private var saveSizeBytes: Int = 0
+    @State private var saveModified: Date?
+    @State private var cashSearchText: String = ""
+    @State private var cashReplaceText: String = ""
+    @State private var cashMatches: [Int] = []
+    @State private var editorStatus: String = ""
 
     private static let ranges: [(name: String, values: ClosedRange<Int>)] = [
         ("All", 0...100), ("0–25%", 0...25), ("26–50%", 26...50),
@@ -19,7 +41,6 @@ struct SavesView: View {
                 at: dir, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else { return [] }
         return files.compactMap { url -> (percent: Int, title: String, url: URL)? in
             let parts = url.deletingPathExtension().lastPathComponent.components(separatedBy: " - ")
-            // "Prologue" has no exact percentage; it sorts first, in the 0–25% range.
             guard parts.count > 1,
                   let percent = parts[0] == "Prologue" ? 0 : Int(parts[0].replacingOccurrences(of: "%", with: "")),
                   (0...100).contains(percent) else { return nil }
@@ -63,7 +84,6 @@ struct SavesView: View {
             "7952987A/saves/0009000000000001/00000000-0000-0000-0000-00007952987a")
     }
 
-    // 13: also looks for the game program you selected.
     private func gameIsRunning() -> Bool {
         var names = ["winmac.exe"]
         if let exe = UserDefaults.standard.string(forKey: "gameExePath"), !exe.isEmpty {
@@ -72,7 +92,459 @@ struct SavesView: View {
         return names.contains { ModStore.processExists($0) }
     }
 
-    /// Two warnings. "Yes" on the second one unlocks after 5 seconds.
+    @AppStorage("saveBackupFolder") private var chosenFolder = ""
+
+    private var folder: URL {
+        chosenFolder.isEmpty
+            ? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("WinMac Save Backups")
+            : URL(fileURLWithPath: chosenFolder)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Save Files").font(.title2.bold())
+                    Text("Edit your active save, switch presets, or back up progress.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Picker("Section", selection: $tab) {
+                    ForEach(SavesTab.allCases) { item in
+                        Text(item.rawValue).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .controlSize(.small)
+            }
+
+            switch tab {
+            case .editor:
+                editorView
+            case .presets:
+                presetsView
+            case .backups:
+                backupsView
+            }
+        }
+        .padding(24)
+        .onAppear(perform: reload)
+    }
+
+    // MARK: - Save Editor
+
+    private var editorView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if let url = activeSaveURL {
+                    // Header card
+                    HStack(spacing: 12) {
+                        Image(systemName: "doc.text.fill")
+                            .font(.system(size: 22))
+                            .foregroundStyle(Theme.accent)
+                            .frame(width: 42, height: 42)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.accent.opacity(0.14)))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(slotName.isEmpty ? "Active Save" : slotName)
+                                .font(.headline)
+                            Text(url.lastPathComponent + " · " + ByteCountFormatter.string(fromByteCount: Int64(saveSizeBytes), countStyle: .file)
+                                 + (saveModified.map { " · Updated \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Choose File…", action: pickSaveFile)
+                            .controlSize(.small)
+                        Button {
+                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                        } label: {
+                            Image(systemName: "folder")
+                        }
+                        .controlSize(.small)
+                        .help("Show in Finder")
+                        Button {
+                            loadActiveSave(from: url)
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .controlSize(.small)
+                        .help("Reload save")
+                    }
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+
+                    // Metadata editor card
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Save Details").font(.headline)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Mission / Slot Title")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            TextField("Mission title…", text: $missionTitle)
+                                .textFieldStyle(.roundedBorder)
+                        }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("Completion Percentage")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Text(String(format: "%.2f%%", completionPct))
+                                    .font(.callout.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(Theme.accent)
+                            }
+                            Slider(value: $completionPct, in: 0...100, step: 0.01)
+                                .tint(Theme.accent)
+                            HStack(spacing: 8) {
+                                Button("Set 25%") { completionPct = 25 }
+                                Button("Set 50%") { completionPct = 50 }
+                                Button("Set 75%") { completionPct = 75 }
+                                Button("Set 100%") { completionPct = 100 }
+                            }
+                            .controlSize(.small)
+                        }
+
+                        HStack {
+                            Button("Save Changes (Auto-Backup)") {
+                                writeHeaderChanges()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Theme.accent)
+                            .controlSize(.small)
+                            .disabled(gameIsRunning())
+
+                            if gameIsRunning() {
+                                Text("Close the game before editing your save.")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                    }
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+
+                    // Integer / Cash value scanner
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Value Scanner (Cash / Integers)").font(.headline)
+                        Text("Search for your exact current integer value (e.g. cash), then replace matched 32-bit little-endian occurrences safely with an automatic backup.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            TextField("Current value (e.g. 24500)", text: $cashSearchText)
+                                .textFieldStyle(.roundedBorder)
+                                .controlSize(.small)
+                            Button("Scan") { scanIntegerValue() }
+                                .controlSize(.small)
+                        }
+                        if !cashMatches.isEmpty {
+                            Text("Found \(cashMatches.count) match(es): " + cashMatches.prefix(8).map { String(format: "0x%X", $0) }.joined(separator: ", "))
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 8) {
+                                TextField("New value (e.g. 500000)", text: $cashReplaceText)
+                                    .textFieldStyle(.roundedBorder)
+                                    .controlSize(.small)
+                                Button("Replace All (\(cashMatches.count))") { replaceIntegerMatches() }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(.orange)
+                                    .controlSize(.small)
+                                    .disabled(gameIsRunning() || cashMatches.count > 25)
+                            }
+                        }
+                    }
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+
+                    if !editorStatus.isEmpty {
+                        Text(editorStatus)
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(editorStatus.hasPrefix("Failed") || editorStatus.hasPrefix("Close") ? Color.orange : Theme.accent)
+                    }
+                } else {
+                    VStack(spacing: 10) {
+                        Image(systemName: "doc.questionmark")
+                            .font(.system(size: 32))
+                            .foregroundStyle(.tertiary)
+                        Text("No active save file found")
+                            .font(.headline)
+                        Text("Launch the game and create a save, or choose a save file manually.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button("Choose Save File…", action: pickSaveFile)
+                            .controlSize(.small)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 240)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+                }
+            }
+        }
+    }
+
+    // MARK: - Save Presets
+
+    private var presetsView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Don’t install other games’ saves here. Your current save is backed up automatically before replacing.",
+                  systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.orange)
+
+            if !message.isEmpty { Text(message).font(.callout) }
+
+            Picker("Completion", selection: $range) {
+                ForEach(Self.ranges.indices, id: \.self) { Text(Self.ranges[$0].name).tag($0) }
+            }
+            .pickerStyle(.segmented)
+
+            if shown.isEmpty {
+                Text("No save presets in this range.")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(shown, id: \.url) { save in
+                            HStack(spacing: 12) {
+                                Text(save.percent == 0 ? "Prologue" : "\(save.percent)%")
+                                    .font(.caption.weight(.bold).monospacedDigit())
+                                    .frame(width: 68, alignment: .leading)
+                                    .foregroundStyle(Theme.accent)
+                                Text(save.title)
+                                    .font(.body.weight(.medium))
+                                Spacer()
+                                Button("Install") { install(save.url, title: save.title) }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.small)
+                                    .disabled(working)
+                                Button("Download") { download(save.url) }
+                                    .controlSize(.small)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            Divider().padding(.leading, 14)
+                        }
+                    }
+                }
+                .background(Theme.cardFill)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+            }
+        }
+    }
+
+    // MARK: - Backups
+
+    private var backupsView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Close the game before backing up so the copy is complete.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button("Back Up Saves Now", action: backUp)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(working)
+                Button("Open Backups Folder") {
+                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    NSWorkspace.shared.open(folder)
+                }
+                .controlSize(.small)
+                if working { ProgressView().controlSize(.small) }
+            }
+            HStack {
+                Text("Backups folder: \(folder.path)")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+                Button("Change Folder…", action: chooseFolder)
+                    .controlSize(.small)
+                    .disabled(working)
+            }
+            if !message.isEmpty { Text(message).font(.callout) }
+
+            if backups.isEmpty {
+                Text("No backups yet.")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(backups, id: \.self) { url in
+                            HStack {
+                                Text(url.lastPathComponent)
+                                    .font(.body)
+                                Spacer()
+                                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                                    .controlSize(.small)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            Divider().padding(.leading, 14)
+                        }
+                    }
+                }
+                .background(Theme.cardFill)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+            }
+        }
+    }
+
+    // MARK: - Save Editor Logic
+
+    private func newestSaveFile() -> URL? {
+        var best: (Date, URL)?
+        let walker = FileManager.default.enumerator(at: savesRoot, includingPropertiesForKeys: [.contentModificationDateKey])
+        while let file = walker?.nextObject() as? URL {
+            guard file.lastPathComponent == "0", file.path.contains("/SARC"),
+                  let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { continue }
+            if best == nil || date > best!.0 { best = (date, file) }
+        }
+        return best?.1
+    }
+
+    private func pickSaveFile() {
+        let panel = NSOpenPanel()
+        panel.title = "Select a save file (usually named 0 inside SARC*)"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.directoryURL = gameSaves
+        if panel.runModal() == .OK, let url = panel.url {
+            loadActiveSave(from: url)
+        }
+    }
+
+    private func loadActiveSave(from url: URL) {
+        guard let data = try? Data(contentsOf: url), data.count >= 0x160 else {
+            editorStatus = "Failed to read save header from \(url.lastPathComponent)."
+            return
+        }
+        activeSaveURL = url
+        saveSizeBytes = data.count
+        saveModified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+
+        let bytes = [UInt8](data)
+        var units: [UInt16] = []
+        for i in stride(from: 0x28, to: 0x120, by: 2) {
+            let unit = UInt16(bytes[i]) | UInt16(bytes[i + 1]) << 8
+            if unit == 0 { break }
+            units.append(unit)
+        }
+        missionTitle = String(decoding: units, as: UTF16.self)
+
+        var slotBytes: [UInt8] = []
+        for i in 0x128..<0x148 {
+            if bytes[i] == 0 { break }
+            slotBytes.append(bytes[i])
+        }
+        slotName = String(decoding: slotBytes, as: UTF8.self)
+
+        let bits = (0..<4).reduce(UInt32(0)) { $0 | UInt32(bytes[0x158 + $1]) << (8 * $1) }
+        let pct = Double(Float(bitPattern: bits))
+        completionPct = (pct >= 0 && pct <= 100) ? (pct * 100).rounded() / 100 : 0
+        cashMatches = []
+        editorStatus = ""
+    }
+
+    private func backupSingleFile(_ url: URL) throws -> URL {
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let dst = folder.appendingPathComponent("Edited-\(Int(Date().timeIntervalSince1970))-\(url.lastPathComponent)")
+        try fm.copyItem(at: url, to: dst)
+        return dst
+    }
+
+    private func writeHeaderChanges() {
+        guard let url = activeSaveURL else { return }
+        guard !gameIsRunning() else { editorStatus = "Close the game before editing your save."; return }
+        do {
+            let backup = try backupSingleFile(url)
+            var data = try Data(contentsOf: url)
+            guard data.count >= 0x160 else { editorStatus = "Failed: save file too small."; return }
+
+            // Write UTF-16LE mission title into 0x28..0x120 (zero-padded).
+            let maxUnits = (0x120 - 0x28) / 2 - 1
+            let units = Array(missionTitle.utf16.prefix(maxUnits))
+            for i in 0x28..<0x120 { data[i] = 0 }
+            for (idx, unit) in units.enumerated() {
+                let off = 0x28 + idx * 2
+                data[off] = UInt8(unit & 0xFF)
+                data[off + 1] = UInt8((unit >> 8) & 0xFF)
+            }
+
+            // Write float32 completion percentage at 0x158.
+            let clamped = Float(max(0, min(100, completionPct)))
+            let bits = clamped.bitPattern
+            for i in 0..<4 {
+                data[0x158 + i] = UInt8((bits >> (8 * i)) & 0xFF)
+            }
+
+            try data.write(to: url, options: .atomic)
+            loadActiveSave(from: url)
+            editorStatus = "Saved! Backup created: \(backup.lastPathComponent)"
+            reloadBackupsOnly()
+        } catch {
+            editorStatus = "Failed to save: \(error.localizedDescription)"
+        }
+    }
+
+    private func scanIntegerValue() {
+        guard let url = activeSaveURL,
+              let target = Int32(cashSearchText.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let data = try? Data(contentsOf: url) else {
+            editorStatus = "Enter a valid integer value to scan."
+            return
+        }
+        let needle = withUnsafeBytes(of: target.littleEndian) { Data($0) }
+        var hits: [Int] = []
+        var offset = 0x160
+        while offset + 4 <= data.count {
+            if let found = data.range(of: needle, in: offset..<data.count) {
+                hits.append(found.lowerBound)
+                offset = found.lowerBound + 4
+                if hits.count >= 50 { break }
+            } else {
+                break
+            }
+        }
+        cashMatches = hits
+        editorStatus = hits.isEmpty ? "No exact 32-bit matches found for \(target)." : "Found \(hits.count) match(es) for \(target)."
+    }
+
+    private func replaceIntegerMatches() {
+        guard let url = activeSaveURL, !cashMatches.isEmpty,
+              let newVal = Int32(cashReplaceText.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            editorStatus = "Enter a valid new integer value."
+            return
+        }
+        guard !gameIsRunning() else { editorStatus = "Close the game before editing your save."; return }
+        do {
+            let backup = try backupSingleFile(url)
+            var data = try Data(contentsOf: url)
+            let bytes = withUnsafeBytes(of: newVal.littleEndian) { Array($0) }
+            for off in cashMatches where off + 4 <= data.count {
+                for i in 0..<4 { data[off + i] = bytes[i] }
+            }
+            try data.write(to: url, options: .atomic)
+            let count = cashMatches.count
+            loadActiveSave(from: url)
+            editorStatus = "Replaced \(count) value(s) with \(newVal). Backup: \(backup.lastPathComponent)"
+            reloadBackupsOnly()
+        } catch {
+            editorStatus = "Failed to replace values: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Presets & Backups Logic
+
     @MainActor
     private func confirmReplace(_ title: String) -> Bool {
         let first = NSAlert()
@@ -101,100 +573,92 @@ struct SavesView: View {
                 }
             }
         }
-        // Common modes, so the countdown keeps running while the warning is open.
         RunLoop.main.add(timer, forMode: .common)
         defer { timer.invalidate() }
         return second.runModal() == .alertSecondButtonReturn
     }
 
-    /// Replaces the current save with one from the library. The old one is moved to the backups folder.
     private func install(_ archive: URL, title: String) {
         guard !working else { return }
         guard !gameIsRunning() else { message = "Close the game before installing a save."; return }
         guard confirmReplace(title) else { return }
-        // The game may have been started while the warnings were open.
         guard !gameIsRunning() else { message = "Close the game before installing a save."; return }
 
         working = true
         Task { @MainActor in
-        defer { working = false }
-        let fm = FileManager.default
-        let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? fm.removeItem(at: temp) }
-        do {
-            try fm.createDirectory(at: temp, withIntermediateDirectories: true)
-            let status: Int32 = try await Task.detached {
-                let tar = Process()
-                tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
-                tar.arguments = ["-xf", archive.path, "-C", temp.path]
-                try tar.run()
-                tar.waitUntilExit()
-                return tar.terminationStatus
-            }.value
-            guard status == 0 else { throw CocoaError(.fileReadCorruptFile) }
+            defer { working = false }
+            let fm = FileManager.default
+            let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? fm.removeItem(at: temp) }
+            do {
+                try fm.createDirectory(at: temp, withIntermediateDirectories: true)
+                let status: Int32 = try await Task.detached {
+                    let tar = Process()
+                    tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+                    tar.arguments = ["-xf", archive.path, "-C", temp.path]
+                    try tar.run()
+                    tar.waitUntilExit()
+                    return tar.terminationStatus
+                }.value
+                guard status == 0 else { throw CocoaError(.fileReadCorruptFile) }
 
-            // The zips are laid out differently, so find the save containers ("Name~id") wherever they are.
-            var containers: [URL] = []
-            let walker = fm.enumerator(at: temp, includingPropertiesForKeys: [.isDirectoryKey])
-            while let url = walker?.nextObject() as? URL {
-                let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
-                if isDir && url.lastPathComponent.contains("~") {
-                    containers.append(url)
-                    walker?.skipDescendants()
+                var containers: [URL] = []
+                let walker = fm.enumerator(at: temp, includingPropertiesForKeys: [.isDirectoryKey])
+                while let url = walker?.nextObject() as? URL {
+                    let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+                    if isDir && url.lastPathComponent.contains("~") {
+                        containers.append(url)
+                        walker?.skipDescendants()
+                    }
                 }
-            }
-            guard !containers.isEmpty else {
-                message = "No save data found in that file. Nothing was changed."
-                return
-            }
-
-            guard !gameIsRunning() else { message = "Close the game before installing a save."; return }
-            let target = gameSaves
-            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            // Build the new save beside the old one, so a failed copy changes nothing.
-            let staged = target.deletingLastPathComponent().appendingPathComponent("incoming-\(UUID().uuidString)")
-            defer { try? fm.removeItem(at: staged) }
-            try fm.createDirectory(at: staged, withIntermediateDirectories: true)
-            for container in containers {
-                try fm.copyItem(at: container, to: staged.appendingPathComponent(container.lastPathComponent))
-            }
-
-            // Some saves lack the player and settings entries. Keep yours then; save slots are all replaced.
-            for item in (try? fm.contentsOfDirectory(at: target, includingPropertiesForKeys: nil)) ?? []
-            where !item.lastPathComponent.hasPrefix("SARC") {
-                let kind = item.lastPathComponent.components(separatedBy: "~")[0]
-                if !containers.contains(where: { $0.lastPathComponent.components(separatedBy: "~")[0] == kind }) {
-                    try fm.copyItem(at: item, to: staged.appendingPathComponent(item.lastPathComponent))
+                guard !containers.isEmpty else {
+                    message = "No save data found in that file. Nothing was changed."
+                    return
                 }
-            }
 
-            // 12: the backup may be on another drive, so finish copying it before touching the save.
-            let aside = target.deletingLastPathComponent().appendingPathComponent("replaced-\(UUID().uuidString)")
-            let hadSave = fm.fileExists(atPath: target.path)
-            if hadSave {
-                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-                let kept = folder.appendingPathComponent("Before install \(Int(Date().timeIntervalSince1970))")
-                let partial = folder.appendingPathComponent(".partial-\(UUID().uuidString)")
-                defer { try? fm.removeItem(at: partial) }
-                try fm.copyItem(at: target, to: partial)
-                try fm.moveItem(at: partial, to: kept)
-                try fm.moveItem(at: target, to: aside)
+                guard !gameIsRunning() else { message = "Close the game before installing a save."; return }
+                let target = gameSaves
+                try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                let staged = target.deletingLastPathComponent().appendingPathComponent("incoming-\(UUID().uuidString)")
+                defer { try? fm.removeItem(at: staged) }
+                try fm.createDirectory(at: staged, withIntermediateDirectories: true)
+                for container in containers {
+                    try fm.copyItem(at: container, to: staged.appendingPathComponent(container.lastPathComponent))
+                }
+
+                for item in (try? fm.contentsOfDirectory(at: target, includingPropertiesForKeys: nil)) ?? []
+                where !item.lastPathComponent.hasPrefix("SARC") {
+                    let kind = item.lastPathComponent.components(separatedBy: "~")[0]
+                    if !containers.contains(where: { $0.lastPathComponent.components(separatedBy: "~")[0] == kind }) {
+                        try fm.copyItem(at: item, to: staged.appendingPathComponent(item.lastPathComponent))
+                    }
+                }
+
+                let aside = target.deletingLastPathComponent().appendingPathComponent("replaced-\(UUID().uuidString)")
+                let hadSave = fm.fileExists(atPath: target.path)
+                if hadSave {
+                    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                    let kept = folder.appendingPathComponent("Before install \(Int(Date().timeIntervalSince1970))")
+                    let partial = folder.appendingPathComponent(".partial-\(UUID().uuidString)")
+                    defer { try? fm.removeItem(at: partial) }
+                    try fm.copyItem(at: target, to: partial)
+                    try fm.moveItem(at: partial, to: kept)
+                    try fm.moveItem(at: target, to: aside)
+                }
+                do { try fm.moveItem(at: staged, to: target) }
+                catch {
+                    if hadSave { try? fm.moveItem(at: aside, to: target) }
+                    throw error
+                }
+                if hadSave { try? fm.removeItem(at: aside) }
+                message = "Installed \(title). Start the game to check it."
+            } catch {
+                message = "Install failed: \(error.localizedDescription)"
             }
-            do { try fm.moveItem(at: staged, to: target) }
-            catch {
-                if hadSave { try? fm.moveItem(at: aside, to: target) }
-                throw error
-            }
-            if hadSave { try? fm.removeItem(at: aside) }
-            message = "Installed \(title). Start the game to check it."
-        } catch {
-            message = "Install failed: \(error.localizedDescription)"
-        }
-        reload()
+            reload()
         }
     }
 
-    /// Saves a copy to Downloads without replacing anything there.
     private func download(_ url: URL) {
         let downloads = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
         var target = downloads.appendingPathComponent(url.lastPathComponent)
@@ -211,15 +675,6 @@ struct SavesView: View {
         } catch { message = "Download failed: \(error.localizedDescription)" }
     }
 
-    @AppStorage("saveBackupFolder") private var chosenFolder = ""
-
-    /// Your chosen folder, or one in your home folder. Not Documents, which iCloud may sync.
-    private var folder: URL {
-        chosenFolder.isEmpty
-            ? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("WinMac Save Backups")
-            : URL(fileURLWithPath: chosenFolder)
-    }
-
     private func chooseFolder() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -227,7 +682,6 @@ struct SavesView: View {
         panel.canCreateDirectories = true
         panel.prompt = "Use This Folder"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        // A backup inside the saves folder would end up copying itself.
         let saves = savesRoot.path
         let picked = url.resolvingSymlinksInPath().path
         if picked == saves || picked.hasPrefix(saves + "/") {
@@ -239,79 +693,19 @@ struct SavesView: View {
         reload()
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Save Files").font(.title2.bold())
-            Label("Don’t add other games’ saves here, or you could lose progress.",
-                  systemImage: "exclamationmark.triangle.fill")
-                .font(.caption)
-                .foregroundStyle(.orange)
-            Text("Close the game first so the copy is complete.")
-                .font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Button("Back Up Saves Now", action: backUp)
-                    .disabled(working)
-                Button("Open Backups Folder") {
-                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                    NSWorkspace.shared.open(folder)
-                }
-                if working { ProgressView().controlSize(.small) }
-            }
-            HStack {
-                Text("Backups go to: \(folder.path)")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle)
-                Button("Change Folder…", action: chooseFolder)
-                    .controlSize(.small)
-                    .disabled(working)
-            }
-            if !message.isEmpty { Text(message).font(.callout) }
-            Divider()
-            Text("Shared Save Files").font(.headline)
-            Picker("Completion", selection: $range) {
-                ForEach(Self.ranges.indices, id: \.self) { Text(Self.ranges[$0].name).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            if shown.isEmpty {
-                Text("No save files in this range.").foregroundStyle(.secondary)
-            } else {
-                List(shown, id: \.url) { save in
-                    HStack {
-                        Text(save.percent == 0 ? "Prologue" : "\(save.percent)%").monospacedDigit().frame(width: 70, alignment: .leading)
-                        Text(save.title)
-                        Spacer()
-                        Button("Install") { install(save.url, title: save.title) }
-                        Button("Download") { download(save.url) }
-                    }
-                }
-            }
-            Divider()
-            Text("Your Backups").font(.headline)
-            if backups.isEmpty {
-                Text("No backups yet.")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(backups, id: \.self) { url in
-                    HStack {
-                        Text(url.lastPathComponent)
-                        Spacer()
-                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                    }
-                }
-            }
-        }
-        .padding(20)
-        .onAppear(perform: reload)
-    }
-
-    private func reload() {
+    private func reloadBackupsOnly() {
         let items = (try? FileManager.default.contentsOfDirectory(
             at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
         backups = items.sorted { made($0) > made($1) }
     }
 
-    /// When a backup was made, read from its name.
+    private func reload() {
+        reloadBackupsOnly()
+        if let newest = newestSaveFile() {
+            loadActiveSave(from: newest)
+        }
+    }
+
     private func made(_ url: URL) -> Date {
         let name = url.lastPathComponent
         if name.hasPrefix("Before install "), let seconds = Double(name.dropFirst(15)) {
@@ -326,7 +720,6 @@ struct SavesView: View {
 
     private func backUp() {
         let source = savesRoot
-        // A moved saves folder may now contain the backups folder.
         guard !(folder.resolvingSymlinksInPath().path + "/").hasPrefix(source.path + "/") else {
             message = "Choose a backups folder outside your saves folder."
             return
@@ -351,7 +744,7 @@ struct SavesView: View {
             }.value
             working = false
             message = error.map { "Backup failed: \($0)" } ?? "Backed up to \(target.lastPathComponent)."
-            reload()
+            reloadBackupsOnly()
         }
     }
 }

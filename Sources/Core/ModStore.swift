@@ -585,9 +585,12 @@ final class ModStore: ObservableObject {
         let mbText = (try? String(contentsOf: mbPath, encoding: .utf8)) ?? ""
         let modsText = (try? String(contentsOf: modsPath, encoding: .utf8)) ?? ""
         let libText = (try? String(contentsOf: libPath, encoding: .utf8)) ?? ""
+        let giPath = root.appendingPathComponent("crates/winmac-hle/src/modules/gameinput.rs")
+        let giText = (try? String(contentsOf: giPath, encoding: .utf8)) ?? ""
         let needsPatch = !mbText.contains("mod_nui_call,")
             || !modsText.contains("start_sixm_copy_watcher")
             || !libText.contains("pub mod nui_stage;")
+            || !giText.contains("WINMAC_NO_F7_FP")
         guard needsPatch else { return }
         guard !isAutoRepatching else { return }
         isAutoRepatching = true
@@ -614,7 +617,7 @@ final class ModStore: ObservableObject {
                     return (-1, error.localizedDescription)
                 }
             }
-            let (s1, o1) = run("/usr/bin/python3", [script.path, root.path, "--features", "nui,mod_filter,pause_menu"])
+            let (s1, o1) = run("/usr/bin/python3", [script.path, root.path, "--features", "nui,mod_filter,pause_menu,no_f7_fp"])
             guard s1 == 0 else {
                 await MainActor.run {
                     self.isAutoRepatching = false
@@ -670,6 +673,7 @@ final class ModStore: ObservableObject {
         var env = ProcessInfo.processInfo.environment
         env["WINMAC_MODS"] = "1"
         env["WINMAC_PREWARM"] = "auto"
+        env["WINMAC_NO_F7_FP"] = "1"
         env["WINMAC_MODS_HUD_KEY"] = keybinds.modsHudKey
         env["WINMAC_SIXM_MENU_KEY"] = keybinds.sixmMenuKey
         saveKeybinds()

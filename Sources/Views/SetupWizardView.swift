@@ -12,6 +12,7 @@ struct SetupWizardView: View {
     @State private var patchNUI = true
     @State private var patchModFilter = true
     @State private var patchPauseMenu = true
+    @State private var patchNoF7FP = true
     @State private var patching = false
     @State private var patchMessage = ""
     @AppStorage("saveBackupFolder") private var backupFolder = ""
@@ -205,6 +206,7 @@ struct SetupWizardView: View {
                 Toggle("Online FasterMP UI (native WKWebView + cursor & arrow-key fix)", isOn: $patchNUI)
                 Toggle("Clean mod disabling & online anti-cheat (skip non-online mods automatically)", isOn: $patchModFilter)
                 Toggle("Allow mods to render in pause menu (e.g. Homestead)", isOn: $patchPauseMenu)
+                Toggle("Disable WinMac F7 first-person keybind (fixes Kerosene & script conflict)", isOn: $patchNoF7FP)
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -216,7 +218,7 @@ struct SetupWizardView: View {
                     Task { await applySelectedPatches() }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(patching || store.repoRoot == nil || (!patchNUI && !patchModFilter && !patchPauseMenu))
+                .disabled(patching || store.repoRoot == nil || (!patchNUI && !patchModFilter && !patchPauseMenu && !patchNoF7FP))
             }
             if !patchMessage.isEmpty {
                 Text(patchMessage)
@@ -240,6 +242,7 @@ struct SetupWizardView: View {
         if patchNUI { features.append("nui") }
         if patchModFilter { features.append("mod_filter") }
         if patchPauseMenu { features.append("pause_menu") }
+        if patchNoF7FP { features.append("no_f7_fp") }
         guard !features.isEmpty else { return }
 
         patching = true
