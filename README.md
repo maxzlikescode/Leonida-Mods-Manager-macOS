@@ -1,13 +1,14 @@
 <p align="center">
-  <img src="docs/banner.svg" alt="Leonida Mod Loader" width="100%">
+  <img src="docs/banner.png" alt="Leonida Mod Loader" width="100%">
 </p>
 
 <p align="center">
-  Check, install and switch Windows mods from a native macOS app.<br>
-  <sub>Supports <a href="https://github.com/sahib453/WinMac">WinMac</a> only.</sub>
+  Check, install, patch and switch Windows mods from a native macOS app.<br>
+  <sub>Floating Left/Right Rail &nbsp;·&nbsp; Native Liquid Glass &nbsp;·&nbsp; Online Mode Inside the Game &nbsp;·&nbsp; Supports <a href="https://github.com/sahib453/WinMac">WinMac</a> only.</sub>
 </p>
 
 <p align="center">
+  <a href="#features">Features</a> &nbsp;·&nbsp;
   <a href="#requirements">Requirements</a> &nbsp;·&nbsp;
   <a href="#setup">Setup</a> &nbsp;·&nbsp;
   <a href="#using-the-loader">Usage</a> &nbsp;·&nbsp;
@@ -16,34 +17,38 @@
 
 ---
 
-Leonida Mod Loader is a SwiftUI app that takes `.zip`, `.dll` and `.asi` mods, tells you whether they are likely to work, installs them, and launches your game with the ones you have turned on.
+Leonida Mod Loader is a native SwiftUI app for macOS that inspects `.zip`, `.dll`, and `.asi` mods, installs them cleanly into `mods/` (and `mods/plugins/` for VISE plugins), supports **Online Mode** directly inside the WinMac game window, keeps Story Mode and Online safely separated, and automatically reapplies WinMac patches after updates.
 
 ```mermaid
 flowchart LR
-    A[Drop in a mod] --> B[Read the report] --> C[Install] --> D[Toggle] --> E[Launch Game]
+    A[Drop in a mod] --> B[Read the report] --> C[Install] --> D[Toggle in place] --> E[Launch Game]
 ```
 
 > [!CAUTION]
-> Mods are programs that run on your Mac. The compatibility check is not a malware scan. Downloads are compared with GitHub's checksum only when one is published, which does not show that a file is safe. Only use mods from authors you trust.
+> Mods are executable code running on your Mac. The compatibility check is not a malware scan. Always scan mod files on VirusTotal and only install mods from authors you trust.
 
-This project contains no game files. You need your own copy of the game. It is not affiliated with any game developer or publisher.
+This repository ships **source code only** — no prebuilt `.app` and no game files. You need your own copy of the game.
+
+## Features
+
+- **Unified Mod Management** — Drag and drop `.zip`, `.dll`, `.asi`, or folders anywhere in the window. Scans for x64 compatibility and lists both `mods/` and `mods/plugins/` with in-place `.disabled` toggles.
+- **Online Mode Inside the Game** — Browse multiplayer servers and join with a native `WKWebView` NUI bridge that renders signup screens, HUDs, and server UIs right inside the WinMac window. Story Mode mods are automatically disabled when joining online, with a 5-second rules agreement before connecting.
+- **Floating Side-Rail UI & Themes** — Clean detached rail you can place on the **left** or **right** side of the window, with live-switchable themes including native macOS **Liquid Glass**, **Electric Teal**, **Vice Sunset**, **Amethyst**, **Emerald**, **Cobalt**, and **Graphite**.
+- **Built-in WinMac Patcher & Auto-Repatch** — Select which WinMac patches to apply (`WKWebView NUI`, `Mod Filtering`, `Pause Menu Support`) right inside the Setup Wizard. If a WinMac update overwrites those files, the loader detects it and reapplies + rebuilds automatically.
+- **Discord Rich Presence** — Native ViceLua presence script with bundled art assets, live location/vehicle/radio telemetry, and save-header tracking.
+- **Profiles, Undo & Logs** — Save mod setups as profiles, undo removals or bulk toggles (`⌥⌘Z`), and view launch logs directly inside **Settings → Logs**.
 
 ## Requirements
 
-- Apple Silicon Mac (M1 or newer) with macOS 15 or newer
+- Apple Silicon Mac (M1 or newer) with macOS 15 or newer *(native Liquid Glass uses macOS 26+)*
 - Xcode Command Line Tools: `xcode-select --install`
-- A working WinMac installation that can already start your game. WinMac has its own requirements (Rosetta 2, Homebrew, Apple's Game Porting Toolkit, about 15 GB free); see [its README](https://github.com/sahib453/WinMac#requirements).
-- A WinMac build that supports mods. The loader starts the game with `WINMAC_MODS=1`. Mod support has not been confirmed for any particular WinMac release.
+- A working [WinMac](https://github.com/sahib453/WinMac) installation that can already start your game.
 
 ## Setup
 
-### 1. Set up WinMac
+### 1. Place the loader inside your WinMac folder
 
-Follow [WinMac's instructions](https://github.com/sahib453/WinMac#quick-start). The first setup takes about an hour. Start your game once without mods to confirm it works.
-
-### 2. Put the loader inside the WinMac folder
-
-Download this repository (**Code → Download ZIP**, then extract), or clone it. Move the whole loader folder into your WinMac folder:
+Download the latest release `.zip` (or clone the repository), extract it, and place the folder inside your WinMac directory:
 
 ```
 WinMac/
@@ -54,67 +59,50 @@ WinMac/
     └── Build Mod Loader.command
 ```
 
-A downloaded ZIP may extract as `Leonida-Mod-Loader-main`; that name works too. The loader searches upwards from its own location for `.winmac-root`, so keep it inside the WinMac folder.
+### 2. Build the app
 
-### 3. Build the app
+Double-click **Build Mod Loader.command** (or run `bash "Build Mod Loader.command"` in Terminal). It compiles **Leonida Mod Loader.app** directly in the same folder.
 
-> [!NOTE]
-> **Why macOS warns you.** The build script is not notarized, which means Apple has not checked it. macOS therefore cannot tell you whether it is malware or not, and shows a warning when you first open it. The warning alone does not mean something was found, and it does not prove the file is safe. Read the script before running it, and only download it from a source you trust.
+### 3. Run the Setup Wizard
 
-Double-click **Build Mod Loader.command**. It creates **Leonida Mod Loader.app** in the same folder.
+Open **Leonida Mod Loader.app** and complete the first-launch wizard:
 
-- macOS may block a downloaded script because it is not notarized by Apple. After reading the script, open Terminal, type `bash ` (with a space), drag **Build Mod Loader.command** into the window and press Return.
-- If macOS says a file **will damage your computer** or contains malware, stop and do not override it.
-- If the app icon has a crossed-out circle, the app is incomplete or unsupported. Delete it, build again and read the error. It needs macOS 15 or newer on Apple Silicon.
-
-### 4. Run the setup wizard
-
-Open **Leonida Mod Loader.app**. The wizard appears on first launch, and you can re-run it from the sidebar.
-
-1. **Welcome:** click **Continue**.
-2. **Locate Your Game:** the loader reads the game location saved by WinMac.app. If it shows "Not set yet", click **Choose Game Executable or Folder…** and select the game's `.exe`. Pick the `.exe` rather than the folder, because **Launch Game** needs it.
-3. **Environment Check:** **WinMac Checkout** and **Native Metal Launcher** should both be green. If not, see Troubleshooting.
-4. **You're All Set:** click **Finish Setup**.
+1. **Welcome** — Overview of the setup.
+2. **Locate Your Game** — Auto-detects your game path from WinMac, or pick the `.exe` directly.
+3. **Patches** — Select the WinMac patches you want and apply them.
+4. **Finish Setup** — Ready to launch.
 
 ## Using the loader
 
-1. On the **Mods** page, drop in a `.zip`, `.dll` or `.asi` file, or click **Add Mod…**.
-2. Read the compatibility report before confirming the install.
-3. Turn installed mods on or off in the list. Files go into a `mods` folder beside your game executable.
-4. Click **Launch Game**.
-
-Back up your saves before trying a new mod.
-
-## Mod keys
-
-The **Mods** page shows the keys for mods the loader recognizes. For any other mod, check its readme and type the key under its name so you have it to hand.
+- **Mods:** Drop mods anywhere in the window or click **Add Mod…**. Toggle mods on or off in place; removed mods go to the Trash.
+- **Online:** Browse servers, accept the 5-second rules agreement, and launch straight into multiplayer with Story Mode mods kept disabled.
+- **Themes & Rail Position:** Pick a theme from the swatch dots at the bottom of the rail or in **Settings → Theme & Layout**, and flip the rail between **Left** and **Right** anytime.
+- **Shortcuts:** `⌘1–7` switch tabs, `⌘O` add a mod, `⌘F` filter mods, `⌘R` refresh, `⌘Return` launch, `⌥⌘Z` undo.
 
 ## Troubleshooting
 
 | Problem | What to check |
 | --- | --- |
-| WinMac Checkout is red | The loader folder must be inside the WinMac folder, which must contain `.winmac-root`. |
-| Native Metal Launcher is red | `tools/macos/repro-native.sh` must exist in the WinMac folder. Update or reinstall WinMac. |
-| "Select your game executable first" | Choose the `.exe` itself, not just its folder. |
-| Game fails to start or shows a black screen | Read `bench-logs/mod-loader-last.log` in the WinMac folder, then disable all mods and try again. |
-| Build fails | Confirm the Command Line Tools are installed and you are on Apple Silicon with macOS 15 or newer. |
+| WinMac Checkout is red | Make sure the loader folder sits inside your WinMac folder containing `.winmac-root`. |
+| Native Metal Launcher is red | Ensure `tools/macos/repro-native.sh` exists in your WinMac folder. |
+| Game fails to start / black screen | Open **Settings → Logs → View launch logs…** and inspect `bench-logs/mod-loader-last.log`. |
+| Online UI stops showing after a WinMac update | Open the loader — it detects missing patches and reapplies + rebuilds WinMac automatically. |
+| Build fails | Confirm Xcode Command Line Tools are installed on Apple Silicon with macOS 15+. |
 
 ## Project layout
 
 ```
-Build Mod Loader.command   builds everything into one app
-Resources/Info.plist       app metadata
-Sources/App/               app entry point and main window
-Sources/Core/              mod analysis, install, toggle and launch
-Sources/SixM/              SixM live UI
-Sources/Views/             setup wizard, supported mods, key settings
-Sources/Radio/             radio feature (not included in the build)
+Build Mod Loader.command     compiles Leonida Mod Loader.app from source
+Resources/Info.plist         app metadata
+Resources/AppIcon.icns       app icon
+Resources/rpc/               ViceLua Discord RPC script, Lua bridge & assets
+Resources/winmac-nui-patch/  bundled WinMac patcher scripts & sources
+Sources/App/                 floating side rail, Mods view & Settings
+Sources/Core/                ModStore, Analyzer, Theme, RichPresence, Updater
+Sources/SixM/                Online monitor & overlay helpers
+Sources/Views/               Setup Wizard, Online, Supported, Scripts, RPC, Saves
 ```
 
-The build script lists each source file. If you add a `.swift` file, add it to the script too.
+## License
 
-## Credits and license
-
-A mod loader for [WinMac](https://github.com/sahib453/WinMac), which is a separate project by sahib453 and its contributors. Written with AI assistance.
-
-Licensed under GPL-3.0-or-later. See [LICENSE](LICENSE).
+A mod loader for [WinMac](https://github.com/sahib453/WinMac). Licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE).

@@ -5,51 +5,59 @@ struct SetupWizardView: View {
     @ObservedObject var monitor: SixMUIMonitor
     let onComplete: () -> Void
 
-    @State private var step: Int = 0
-    private let totalSteps = 4
+    @State private var step = 0
     @State private var movingForward = true
+    @State private var backupNote = ""
+    @State private var hasTools = false
+    @State private var patchNUI = true
+    @State private var patchModFilter = true
+    @State private var patchPauseMenu = true
+    @State private var patching = false
+    @State private var patchMessage = ""
+    @AppStorage("saveBackupFolder") private var backupFolder = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let names = ["Start", "Game", "Backups", "Patches", "Updates", "Done"]
 
-    private var stepAnimation: Animation? {
-        reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)
+    private var gameReady: Bool { !store.gameExePath.isEmpty && store.launcherURL != nil }
+
+    private func go(_ by: Int) {
+        movingForward = by > 0
+        withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) { step += by }
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            // Top progress header
-            VStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    ForEach(0..<totalSteps, id: \.self) { idx in
+            HStack(spacing: 10) {
+                ForEach(names.indices, id: \.self) { i in
+                    VStack(spacing: 6) {
                         Capsule()
                             .fill(Color.secondary.opacity(0.22))
                             .overlay(alignment: .leading) {
-                                Capsule()
-                                    .fill(Color.accentColor.gradient)
-                                    .scaleEffect(x: idx <= step ? 1 : 0, anchor: .leading)
+                                Capsule().fill(Theme.accent.gradient)
+                                    .scaleEffect(x: i <= step ? 1 : 0, anchor: .leading)
                             }
                             .frame(height: 6)
+                        Text(names[i])
+                            .font(.caption.weight(i == step ? .bold : .regular))
+                            .foregroundStyle(i == step ? Color.primary : Color.secondary)
                     }
                 }
-                Text("Step \(step + 1) of \(totalSteps)")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, 32)
             .padding(.top, 22)
 
-            // Step content
             Group {
                 switch step {
                 case 0: welcomeStep
-                case 1: gameFolderStep
-                case 2: environmentStep
+                case 1: gameStep
+                case 2: backupStep
+                case 3: patchesStep
+                case 4: updatesStep
                 default: readyStep
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, 32)
-            .padding(.vertical, 20)
+            .padding(.horizontal, 40)
             .id(step)
             .transition(reduceMotion ? .identity : .asymmetric(
                 insertion: .move(edge: movingForward ? .trailing : .leading).combined(with: .opacity),
@@ -57,218 +65,268 @@ struct SetupWizardView: View {
             ))
             .clipped()
 
-            Divider()
-
-            // Footer navigation
             HStack {
-                if step > 0 {
-                    Button("Back") {
-                        movingForward = false
-                        withAnimation(stepAnimation) { step -= 1 }
-                    }
-                }
+                if step > 0 { Button("Back") { go(-1) } }
                 Spacer()
-                if step < totalSteps - 1 {
-                    Button("Continue") {
-                        movingForward = true
-                        withAnimation(stepAnimation) { step += 1 }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                } else {
-                    Button("Finish Setup") {
-                        onComplete()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
+                Button(nextTitle) {
+                    if step < names.count - 1 { go(1) } else { onComplete() }
                 }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .modifier(WizardHover())
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 16)
+            .controlSize(.large)
+            .padding(24)
         }
-        .frame(width: 600, height: 470)
+        .frame(width: 600, height: 500)
+        .task {
+            // Keep checking, so the screen changes once Apple's installer finishes.
+            while !Task.isCancelled {
+                let found = await Task.detached { Self.toolsInstalled() }.value
+                if found != hasTools { withAnimation { hasTools = found } }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    private var nextTitle: String {
+        switch step {
+        case 0: return "Let’s Go"
+        case 1: return gameReady ? "Next" : "Skip for Now"
+        case 2: return backupFolder.isEmpty ? "Use Default" : "Next"
+        case 3: return "Next"
+        case 4: return hasTools ? "Next" : "Skip for Now"
+        default: return "Start Modding"
+        }
+    }
+
+    private func page<Content: View>(_ icon: String, _ color: Color, _ title: String, _ subtitle: String,
+                                     @ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 16) {
+            WizardHeroIcon(name: icon, color: color)
+            Text(title).font(.largeTitle.weight(.bold))
+            Text(subtitle)
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            content()
+        }
+    }
+
+    private func card(_ icon: String, _ color: Color, _ title: String, _ detail: String, order: Int) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon).font(.title2).foregroundStyle(color).frame(width: 30)
+                .contentTransition(.symbolEffect(.replace))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(2).truncationMode(.middle)
+            }
+            Spacer()
+        }
+        .padding(14)
+        .modifier(WizardCard())
+        .modifier(WizardHover())
+        .modifier(WizardReveal(order: order))
     }
 
     private var welcomeStep: some View {
-        VStack(spacing: 16) {
-            WizardHeroIcon(name: "puzzlepiece.extension.fill", color: .accentColor)
-            Text("Welcome to Leonida Mod Loader")
-                .font(.title.weight(.bold))
-            Text("Supports WinMac only")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text("Install, scan, and manage mods for your WinMac game — with a live SixM UI mirror, WinMac-native ViceHook overlay support, and hot DLL injection.")
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 440)
-
-            VStack(alignment: .leading, spacing: 10) {
-                featureRow("checkmark.shield.fill", .green, "Automatic compatibility & safety scanner for .zip, .dll, and .asi mods")
-                    .modifier(WizardReveal(order: 1))
-                featureRow("macwindow", .blue, "Live SixM UI mirror & remote key controls (Fn+F8 / Fn+F9)")
-                    .modifier(WizardReveal(order: 2))
-                featureRow("syringe.fill", .purple, "In-process live DLL injector while the game is running")
-                    .modifier(WizardReveal(order: 3))
-                featureRow("sparkles", .orange, "Curated list of officially supported WinMac mods")
-                    .modifier(WizardReveal(order: 4))
-            }
-            .padding(16)
-            .modifier(WizardCard())
+        page("puzzlepiece.extension.fill", Theme.accent, "Welcome!", "Mods for your WinMac game, the easy way.") {
+            card("1.circle.fill", Theme.accent, "Find your game", "We usually do this for you.", order: 1)
+            card("2.circle.fill", Theme.accent, "Pick a backup folder", "Optional. Keeps copies of your saves.", order: 2)
+            card("3.circle.fill", Theme.accent, "Play", "That’s it.", order: 3)
         }
     }
 
-    private var gameFolderStep: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Locate Your Game")
-                .font(.title2.weight(.bold))
-            Text("We auto-detect your game folder from WinMac.app settings. You can also choose your game executable or folder manually.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+    private var gameStep: some View {
+        page(gameReady ? "checkmark" : "gamecontroller.fill", gameReady ? .green : .orange,
+             gameReady ? "Found your game" : "Where’s your game?",
+             gameReady ? "Nothing to do here. Press Next." : "Press the orange button and pick what it asks for.") {
+            card(store.gameExePath.isEmpty ? "xmark.circle.fill" : "checkmark.circle.fill",
+                 store.gameExePath.isEmpty ? .orange : .green, "Game",
+                 store.gameExePath.isEmpty ? "Not found yet" : store.gameExePath, order: 1)
+            card(store.launcherURL == nil ? "xmark.circle.fill" : "checkmark.circle.fill",
+                 store.launcherURL == nil ? .orange : .green, "WinMac",
+                 store.repoRoot?.path ?? "Not found yet", order: 2)
+            if store.gameExePath.isEmpty {
+                Button("Choose Your Game…") { store.chooseGameFolderOrExe() }
+                    .buttonStyle(.borderedProminent).tint(.orange).controlSize(.large)
+            } else if store.launcherURL == nil {
+                Button("Choose Your WinMac Folder…") { store.chooseWinMacFolder() }
+                    .buttonStyle(.borderedProminent).tint(.orange).controlSize(.large)
+                Button("Or choose repro-native.sh…") { store.chooseLauncherScript() }
+                    .buttonStyle(.link)
+            } else {
+                Button("Wrong game? Change it") { store.chooseGameFolderOrExe() }
+                    .buttonStyle(.link)
+            }
+        }
+    }
 
+    private var backupStep: some View {
+        page("externaldrive.fill", .blue, "Save backups",
+             "Optional. Where should copies of your saves go?\nNot sure? Press Use Default.") {
+            card("folder.fill", .blue, backupFolder.isEmpty ? "Default folder" : "Your folder",
+                 backupFolder.isEmpty ? "“WinMac Save Backups” in your home folder" : backupFolder, order: 1)
+            HStack {
+                Button("Choose a Folder…", action: chooseBackupFolder)
+                if !backupFolder.isEmpty {
+                    Button("Use Default Instead") { backupFolder = ""; backupNote = "" }
+                }
+            }
+            .controlSize(.large)
+            Text(backupNote.isEmpty ? "You can change this later in Save Files." : backupNote)
+                .font(.caption)
+                .foregroundStyle(backupNote.isEmpty ? Color.secondary : Color.red)
+        }
+    }
+
+    private func chooseBackupFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Use This Folder"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        // A backup inside the saves folder would end up copying itself.
+        if (url.resolvingSymlinksInPath().path + "/").hasPrefix(SavesView.savesRoot.path + "/") {
+            backupNote = "Pick a folder outside your saves folder."
+            return
+        }
+        backupFolder = url.path
+        backupNote = ""
+    }
+
+    private var patchesStep: some View {
+        page("wrench.and.screwdriver.fill", Theme.accent, "Patch WinMac",
+             "Pick the features you want to enable inside your WinMac build.") {
             VStack(alignment: .leading, spacing: 10) {
-                statusRow(
-                    title: "Game Executable",
-                    value: store.gameExePath.isEmpty ? "Not set yet" : store.gameExePath,
-                    ok: !store.gameExePath.isEmpty
-                )
-                    .modifier(WizardReveal(order: 1))
-                Divider()
-                statusRow(
-                    title: "Mods Folder",
-                    value: store.modsDir?.path ?? "Will be created beside your game executable",
-                    ok: store.modsDir != nil
-                )
-                    .modifier(WizardReveal(order: 2))
-                Divider()
-                statusRow(
-                    title: "Installed Plugins",
-                    value: "\(store.installedMods.count) plugin(s) detected",
-                    ok: true
-                )
-                    .modifier(WizardReveal(order: 3))
+                Toggle("Online FasterMP UI (native WKWebView + cursor & arrow-key fix)", isOn: $patchNUI)
+                Toggle("Clean mod disabling & online anti-cheat (skip non-online mods automatically)", isOn: $patchModFilter)
+                Toggle("Allow mods to render in pause menu (e.g. Homestead)", isOn: $patchPauseMenu)
             }
             .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(WizardCard())
 
-            HStack {
-                Button("Choose Game Executable or Folder…") {
-                    store.chooseGameFolderOrExe()
-                    monitor.updateModsDir(store.modsDir)
+            HStack(spacing: 10) {
+                if patching { ProgressView().controlSize(.small) }
+                Button(patching ? "Patching…" : "Apply Selected Patches") {
+                    Task { await applySelectedPatches() }
                 }
                 .buttonStyle(.borderedProminent)
-                if store.modsDir != nil {
-                    Button("Open Mods Folder") {
-                        store.openModsFolder()
-                    }
-                }
+                .disabled(patching || store.repoRoot == nil || (!patchNUI && !patchModFilter && !patchPauseMenu))
             }
-            Spacer()
+            if !patchMessage.isEmpty {
+                Text(patchMessage)
+                    .font(.caption)
+                    .foregroundStyle(patchMessage.hasPrefix("Patch failed") || patchMessage.hasPrefix("Choose") ? Color.orange : Color.secondary)
+                    .multilineTextAlignment(.center)
+            }
         }
     }
 
-    private var environmentStep: some View {
-        let hasRoot = store.repoRoot != nil
-        let hasLauncher = store.repoRoot.map {
-            FileManager.default.fileExists(atPath: $0.appendingPathComponent("tools/macos/repro-native.sh").path)
-        } ?? false
+    private func applySelectedPatches() async {
+        guard let root = store.repoRoot else {
+            patchMessage = "Choose your WinMac folder in the Game step first."
+            return
+        }
+        guard let patchDir = Bundle.main.resourceURL?.appendingPathComponent("winmac-nui-patch", isDirectory: true) else {
+            patchMessage = "Bundled patch files are missing."
+            return
+        }
+        var features: [String] = []
+        if patchNUI { features.append("nui") }
+        if patchModFilter { features.append("mod_filter") }
+        if patchPauseMenu { features.append("pause_menu") }
+        guard !features.isEmpty else { return }
 
-        return VStack(alignment: .leading, spacing: 16) {
-            Text("Environment Check")
-                .font(.title2.weight(.bold))
-            Text("Quick check to make sure Leonida Mod Loader can launch the game and talk to the Metal overlay bridge.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
-            VStack(alignment: .leading, spacing: 10) {
-                checkRow(
-                    ok: hasRoot,
-                    title: "WinMac Checkout",
-                    detail: store.repoRoot?.path ?? "Keep Leonida Mod Loader.app beside setup.sh so Launch Game can find winmac.sh."
-                )
-                    .modifier(WizardReveal(order: 1))
-                Divider()
-                checkRow(
-                    ok: hasLauncher,
-                    title: "Native Metal Launcher",
-                    detail: hasLauncher ? "repro-native.sh found (uses your saved 16 GB / FSR 4 / controller settings)." : "tools/macos/repro-native.sh not found."
-                )
-                    .modifier(WizardReveal(order: 2))
-                Divider()
-                checkRow(
-                    ok: true,
-                    title: "Live Overlay Bridge",
-                    detail: "Mirrors SixM (F8/F9) and WinMac-native ViceHook/VINCO (F4) straight to Metal without Direct2D."
-                )
-                    .modifier(WizardReveal(order: 3))
+        patching = true
+        patchMessage = "Applying patches and rebuilding WinMac…"
+        defer { patching = false }
+        let script = patchDir.appendingPathComponent("apply-nui-patch.py")
+        let featureArg = features.joined(separator: ",")
+        let result: Result<String, Error> = await Task.detached {
+            func run(_ exe: String, _ args: [String]) throws -> (Int32, String) {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: exe)
+                p.arguments = args
+                p.currentDirectoryURL = root
+                var env = ProcessInfo.processInfo.environment
+                env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(NSHomeDirectory())/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+                p.environment = env
+                let pipe = Pipe()
+                p.standardOutput = pipe
+                p.standardError = pipe
+                try p.run()
+                p.waitUntilExit()
+                let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                return (p.terminationStatus, out)
             }
-            .padding(14)
-            .modifier(WizardCard())
+            let (s1, o1) = try run("/usr/bin/python3", [script.path, root.path, "--features", featureArg])
+            guard s1 == 0 else { throw FasterMP.Failure("Patch failed: \(o1.suffix(220))") }
+            if features.contains("nui") || features.contains("pause_menu") {
+                let mingw = FileManager.default.fileExists(atPath: "/opt/homebrew/bin/x86_64-w64-mingw32-gcc")
+                    ? "/opt/homebrew/bin/x86_64-w64-mingw32-gcc" : "/usr/local/bin/x86_64-w64-mingw32-gcc"
+                let (s2, o2) = try run("/bin/sh", ["tools/macos/metal-bridge.sh", "target/metal", mingw])
+                guard s2 == 0 else { throw FasterMP.Failure("Patch failed (Metal bridge): \(o2.suffix(220))") }
+            }
+            let (s3, o3) = try run("/usr/bin/env", ["cargo", "build", "--release", "-p", "winmac", "--target", "x86_64-pc-windows-gnullvm"])
+            guard s3 == 0 else { throw FasterMP.Failure("Patch failed (WinMac build): \(o3.suffix(220))") }
+            return "Patched and rebuilt WinMac cleanly!"
+        }.result
+        switch result {
+        case .success(let msg): patchMessage = msg
+        case .failure(let err): patchMessage = err.localizedDescription
+        }
+    }
 
-            Spacer()
+    private var updatesStep: some View {
+        page(hasTools ? "checkmark" : "arrow.down.circle.fill", hasTools ? .green : .orange,
+             hasTools ? "Updates are ready" : "Turn on auto update",
+             hasTools ? "Nothing to do here. Press Next."
+                      : "If you don’t install this, auto update won’t work.") {
+            card(hasTools ? "checkmark.circle.fill" : "xmark.circle.fill", hasTools ? .green : .orange,
+                 "Apple’s command line tools",
+                 hasTools ? "Installed" : "Free, from Apple. Not installed yet.", order: 1)
+            if !hasTools {
+                Button("Install Now") {
+                    // Opens Apple's own installer window.
+                    let install = Process()
+                    install.executableURL = URL(fileURLWithPath: "/usr/bin/xcode-select")
+                    install.arguments = ["--install"]
+                    try? install.run()
+                }
+                .buttonStyle(.borderedProminent).tint(.orange).controlSize(.large)
+                Text("Press Install in the window Apple opens, then wait for it to finish.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// Asks for the Swift compiler's location. This never opens an install prompt.
+    private nonisolated static func toolsInstalled() -> Bool {
+        let select = Process()
+        select.executableURL = URL(fileURLWithPath: "/usr/bin/xcode-select")
+        select.arguments = ["-p"]
+        let out = Pipe()
+        select.standardOutput = out
+        select.standardError = FileHandle.nullDevice
+        guard (try? select.run()) != nil else { return false }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        select.waitUntilExit()
+        let root = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard select.terminationStatus == 0, !root.isEmpty else { return false }
+        return ["/usr/bin/swiftc", "/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"].contains {
+            FileManager.default.isExecutableFile(atPath: root + $0)
         }
     }
 
     private var readyStep: some View {
-        VStack(spacing: 16) {
-            WizardHeroIcon(name: "checkmark", color: .green)
-            Text("You’re All Set!")
-                .font(.title.weight(.bold))
-            Text("Use the sidebar to manage mods, view the Officially Supported list, control SixM live, or hot-inject DLLs.")
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 440)
-
-            VStack(alignment: .leading, spacing: 8) {
-                featureRow("keyboard", .accentColor, "In-game hotkeys: Fn+F8 (SixM menu), Fn+F9 (console), Fn+F4 (VINCO)")
-                    .modifier(WizardReveal(order: 1))
-                featureRow("hand.raised.fill", .orange, "If a menu blocks movement, press Fn+F8 or click Release Input")
-                    .modifier(WizardReveal(order: 2))
-                featureRow("arrow.clockwise", .blue, "You can re-run this setup wizard anytime from the sidebar")
-                    .modifier(WizardReveal(order: 3))
-            }
-            .padding(14)
-            .modifier(WizardCard())
-        }
-    }
-
-    private func featureRow(_ icon: String, _ color: Color, _ text: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .foregroundStyle(color)
-                .frame(width: 20)
-            Text(text)
-                .font(.subheadline)
-            Spacer()
-        }
-    }
-
-    private func statusRow(title: String, value: String, ok: Bool) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                .foregroundStyle(ok ? .green : .orange)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                Text(value)
-                    .font(.caption.monospaced())
-                    .lineLimit(2)
-                    .truncationMode(.middle)
-            }
-            Spacer()
-        }
-    }
-
-    private func checkRow(ok: Bool, title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: ok ? "checkmark.shield.fill" : "xmark.shield.fill")
-                .foregroundStyle(ok ? .green : .red)
-                .font(.title3)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.semibold))
-                Text(detail).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
+        page("checkmark", .green, "You’re all set!", "Add mods from the sidebar, then press Launch Game.") {
+            card("keyboard", Theme.accent, "Stuck in a mod menu?", "Press Fn+F8 to get your controls back.", order: 1)
+            card("arrow.clockwise", .blue, "Want to see this again?", "Run setup again from the sidebar.", order: 2)
         }
     }
 }
@@ -303,6 +361,7 @@ private struct WizardHeroIcon: View {
     let name: String
     let color: Color
     @State private var shown = false
+    @State private var floating = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -314,10 +373,27 @@ private struct WizardHeroIcon: View {
             .shadow(color: color.opacity(0.4), radius: 12, y: 5)
             .scaleEffect(shown || reduceMotion ? 1 : 0.5)
             .rotationEffect(.degrees(shown || reduceMotion ? 0 : -12))
+            .offset(y: floating ? -4 : 0)
             .onAppear {
                 withAnimation(.spring(response: 0.5, dampingFraction: 0.6).delay(0.12)) {
                     shown = true
                 }
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true).delay(0.6)) {
+                    floating = true
+                }
             }
+    }
+}
+
+private struct WizardHover: ViewModifier {
+    @State private var over = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(over && !reduceMotion ? 1.02 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: over)
+            .onHover { over = $0 }
     }
 }

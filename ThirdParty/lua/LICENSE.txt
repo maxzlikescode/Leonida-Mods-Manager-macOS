@@ -1,0 +1,1 @@
+Lua 5.4.7, MIT License, Copyright (C) 1994-2024 Lua.org, PUC-Rio. See the notice at the end of lua.h.

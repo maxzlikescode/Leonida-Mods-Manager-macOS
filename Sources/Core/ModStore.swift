@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Foundation
 
 struct InstalledMod: Identifiable, Equatable {
@@ -21,16 +22,50 @@ final class ModStore: ObservableObject {
     @Published var isAnalyzing: Bool = false
     @Published var isLaunching: Bool = false
     @Published var repoRoot: URL?
+    @Published var updateVersion: String?
+    @Published var gameRunning = false
+    fileprivate var launchIsMultiplayer = false
+    fileprivate var launchIsVanilla = false
+    /// Set by the Online tab for the next launch only.
+    @Published var bundledConflict: [String]?
+    @Published var undoAction: UndoAction?
+    /// Downloads waiting for the current install prompt to be answered.
+    private var installQueue: [(url: URL, provides: [String])] = []
+    @Published var updateStatus = ""
+    @Published var release: AppRelease?
+    @Published var showUpdatePopup = false
+    @Published var updateStage: String?
+    @Published var updateProgress: Double?
+    @Published var updateError: String?
+    @Published var updateLog: URL?
+    var updateTask: Task<Void, Never>?
+    @Published var customLauncherPath: String = UserDefaults.standard.string(forKey: "launcherPath") ?? ""
     @Published var keybinds: ModKeybindConfig = ModKeybindConfig()
 
     var modsDir: URL? {
-        guard !gameDirPath.isEmpty else { return nil }
-        return URL(fileURLWithPath: gameDirPath).appendingPathComponent("mods", isDirectory: true)
+        // Beside the game executable when there is one, else in the chosen game folder.
+        let folder: URL
+        if !gameExePath.isEmpty, FileManager.default.fileExists(atPath: gameExePath) {
+            folder = URL(fileURLWithPath: gameExePath).deletingLastPathComponent()
+        } else if !gameDirPath.isEmpty {
+            folder = URL(fileURLWithPath: gameDirPath)
+        } else {
+            return nil
+        }
+        return folder.appendingPathComponent("mods", isDirectory: true)
     }
 
     init() {
         detectRepoRoot()
+        if let saved = UserDefaults.standard.string(forKey: "winmacPath"),
+           FileManager.default.fileExists(atPath: saved) {
+            repoRoot = URL(fileURLWithPath: saved)
+        }
+        checkForUpdates()
+        watchGame()
+        ModHUD.shared.register { [weak self] in self?.modStatusText() ?? "" }
         detectGamePath()
+        prepareModsFolder()
         loadKeybinds()
         refresh()
     }
@@ -70,24 +105,94 @@ final class ModStore: ObservableObject {
     }
 
     private func detectGamePath() {
-        // 1. Read saved WinMac.app preferences
+        let fm = FileManager.default
+        var winmac: [String: Any] = [:]
         if let defaults = UserDefaults(suiteName: "com.sahib453.winmac.launcher"),
            let data = defaults.data(forKey: "settings"),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            if let exe = json["exe"] as? String, !exe.isEmpty {
-                gameExePath = exe
-                gameDirPath = (json["folder"] as? String) ?? URL(fileURLWithPath: exe).deletingLastPathComponent().path
-                return
-            }
-            if let folder = json["folder"] as? String, !folder.isEmpty {
-                gameDirPath = folder
-                return
-            }
+            winmac = json
         }
-        // 2. Fallback to saved mod loader preference
-        if let saved = UserDefaults.standard.string(forKey: "gameDirPath"), !saved.isEmpty {
-            gameDirPath = saved
-            gameExePath = UserDefaults.standard.string(forKey: "gameExePath") ?? ""
+        let winmacExe = winmac["exe"] as? String ?? ""
+        let savedDir = UserDefaults.standard.string(forKey: "gameDirPath") ?? ""
+        let savedExe = UserDefaults.standard.string(forKey: "gameExePath") ?? ""
+
+        // 1. A location picked in this app wins, as long as it still exists.
+        if !savedDir.isEmpty, fm.fileExists(atPath: savedDir) {
+            gameDirPath = savedDir
+            if !savedExe.isEmpty, fm.fileExists(atPath: savedExe) {
+                gameExePath = savedExe
+            } else if winmacExe.hasPrefix(savedDir + "/") {
+                gameExePath = winmacExe
+            }
+            return
+        }
+        // 2. Otherwise use what WinMac.app saved.
+        if !winmacExe.isEmpty {
+            gameExePath = winmacExe
+            gameDirPath = (winmac["folder"] as? String) ?? URL(fileURLWithPath: winmacExe).deletingLastPathComponent().path
+            return
+        }
+        if let folder = winmac["folder"] as? String, !folder.isEmpty {
+            gameDirPath = folder
+            return
+        }
+        // 3. Keep the old choice even if it is missing, such as on an unplugged drive.
+        gameDirPath = savedDir
+        gameExePath = savedExe
+    }
+
+    /// The hand-picked launch script if it still exists, otherwise the one in the detected checkout.
+    var launcherURL: URL? {
+        if !customLauncherPath.isEmpty, FileManager.default.fileExists(atPath: customLauncherPath) {
+            return URL(fileURLWithPath: customLauncherPath)
+        }
+        guard let url = repoRoot?.appendingPathComponent("tools/macos/repro-native.sh"),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+
+    /// Folder the script runs from: the checkout containing tools/macos, else the script's own folder.
+    var launchRoot: URL? {
+        guard let script = launcherURL else { return repoRoot }
+        let folder = script.deletingLastPathComponent()
+        if folder.path.hasSuffix("/tools/macos") {
+            return folder.deletingLastPathComponent().deletingLastPathComponent()
+        }
+        return folder
+    }
+
+    func chooseWinMacFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Select your WinMac folder"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let script = url.appendingPathComponent("tools/macos/repro-native.sh")
+        guard FileManager.default.fileExists(atPath: script.path) else {
+            let alert = NSAlert()
+            alert.messageText = "That folder can't launch the game"
+            alert.informativeText = "Choose the WinMac folder that contains tools/macos/repro-native.sh."
+            alert.runModal()
+            return
+        }
+        repoRoot = url
+        UserDefaults.standard.set(url.path, forKey: "winmacPath")
+        // Use the script from this folder, not one picked earlier.
+        customLauncherPath = ""
+        UserDefaults.standard.removeObject(forKey: "launcherPath")
+    }
+
+    func chooseLauncherScript() {
+        let panel = NSOpenPanel()
+        panel.title = "Select repro-native.sh"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.shellScript]
+        if panel.runModal() == .OK, let url = panel.url {
+            customLauncherPath = url.path
+            UserDefaults.standard.set(url.path, forKey: "launcherPath")
         }
     }
 
@@ -103,14 +208,41 @@ final class ModStore: ObservableObject {
             if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) {
                 if isDir.boolValue {
                     gameDirPath = url.path
+                    // Forget an executable that belongs to a different folder.
+                    if !gameExePath.hasPrefix(url.path + "/") { gameExePath = "" }
                 } else {
                     gameExePath = url.path
                     gameDirPath = url.deletingLastPathComponent().path
                 }
                 UserDefaults.standard.set(gameDirPath, forKey: "gameDirPath")
                 UserDefaults.standard.set(gameExePath, forKey: "gameExePath")
+                prepareModsFolder()
                 refresh()
             }
+        }
+    }
+
+    /// Creates any missing folders and files under mods/. Existing files are left alone.
+    @discardableResult
+    func prepareModsFolder() -> Bool {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        // Never build a folder tree for a game location that is gone.
+        guard let dir = modsDir, fm.fileExists(atPath: dir.deletingLastPathComponent().path, isDirectory: &isDir), isDir.boolValue else {
+            return true
+        }
+        do {
+            for sub in ["scripts/lib", "scripts/.data", "plugins", "override", ".sixm-ui"] {
+                try fm.createDirectory(at: dir.appendingPathComponent(sub, isDirectory: true), withIntermediateDirectories: true)
+            }
+            let order = loadOrderURL(in: dir)
+            if !fm.fileExists(atPath: order.path) {
+                try "# Managed by Leonida Mod Loader\n".write(to: order, atomically: true, encoding: .utf8)
+            }
+            return true
+        } catch {
+            statusMessage = "Could not create the mods folder: \(error.localizedDescription)"
+            return false
         }
     }
 
@@ -121,47 +253,69 @@ final class ModStore: ObservableObject {
             return
         }
         let fm = FileManager.default
-        hasOverrideFolder = fm.fileExists(atPath: dir.appendingPathComponent("override").path)
+        adoptOldProfiles()
+        // An empty override/ folder does not count as active.
+        let overrides = (try? fm.contentsOfDirectory(atPath: dir.appendingPathComponent("override").path)) ?? []
+        hasOverrideFolder = overrides.contains { !$0.hasPrefix(".") }
         let disabled = readDisabledSet(in: dir)
+        // Enabling a mod brings it back here. Disabled ones stay set aside.
+        if !isLaunching && !gameRunning { OnlineParking.restore(dir, keeping: disabled) }
 
-        guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) else {
-            installedMods = []
-            return
-        }
         var mods: [InstalledMod] = []
-        for url in entries {
-            let ext = url.pathExtension.lowercased()
-            guard ext == "dll" || ext == "asi" else { continue }
-            let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-            guard vals?.isRegularFile == true else { continue }
-            let name = url.lastPathComponent
-            let lower = name.lowercased()
-            let size = Int64(vals?.fileSize ?? 0)
-            let tag: String
-            if lower == "sixm_host.dll" {
-                tag = "Host Bridge"
-            } else if lower == "sixm.dll" {
-                tag = "SixM Client"
-            } else if lower == "vicehook.dll" {
-                tag = "ASI Host"
-            } else if lower.contains("gta6master") {
-                tag = "Overlay Trainer"
-            } else if ext == "asi" {
-                tag = "ASI Plugin"
-            } else {
-                tag = "DLL Plugin"
+        let scanDirs: [(url: URL, prefix: String)] = [
+            (dir, ""),
+            (dir.appendingPathComponent("plugins", isDirectory: true), "plugins/")
+        ]
+        for scan in scanDirs {
+            guard var dirEntries = try? fm.contentsOfDirectory(at: scan.url, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) else { continue }
+            if scan.prefix.isEmpty {
+                let present = Set(dirEntries.map { $0.lastPathComponent.lowercased() })
+                let aside = (try? fm.contentsOfDirectory(at: OnlineParking.folder(in: dir), includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey])) ?? []
+                dirEntries += aside.filter { !present.contains($0.lastPathComponent.lowercased()) }
             }
-            mods.append(InstalledMod(
-                id: lower,
-                fileName: name,
-                url: url,
-                size: size,
-                enabled: !disabled.contains(lower),
-                tag: tag
-            ))
+            for url in dirEntries {
+                let rawName = url.lastPathComponent
+                let rawLower = rawName.lowercased()
+                let isRenamedDisabled = rawLower.hasSuffix(".dll.disabled") || rawLower.hasSuffix(".asi.disabled")
+                let name = isRenamedDisabled ? String(rawName.dropLast(".disabled".count)) : rawName
+                let lower = name.lowercased()
+                let ext = (name as NSString).pathExtension.lowercased()
+                guard ext == "dll" || ext == "asi" else { continue }
+                let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                guard vals?.isRegularFile == true else { continue }
+                let size = Int64(vals?.fileSize ?? 0)
+                let id = scan.prefix + lower
+                let tag: String
+                if !scan.prefix.isEmpty {
+                    tag = lower.hasPrefix("vise-") ? "VISE Runtime" : "VISE Plugin"
+                } else if lower == "sixm_host.dll" {
+                    tag = "Host Bridge"
+                } else if lower == "sixm.dll" {
+                    tag = "SixM Client"
+                } else if lower == "vicehook.dll" {
+                    tag = "ASI Host"
+                } else if lower.contains("gta6master") {
+                    tag = "Overlay Trainer"
+                } else if ModAnalyzer.isHelperLibrary(lower) {
+                    tag = "Library"
+                } else if ext == "asi" {
+                    tag = "ASI Plugin"
+                } else {
+                    tag = "DLL Plugin"
+                }
+                mods.append(InstalledMod(
+                    id: id,
+                    fileName: name,
+                    url: url,
+                    size: size,
+                    enabled: !isRenamedDisabled && !disabled.contains(id) && !disabled.contains(lower),
+                    tag: tag
+                ))
+            }
         }
         mods.sort { $0.fileName.localizedCaseInsensitiveCompare($1.fileName) == .orderedAscending }
         installedMods = mods
+        checkAndAutoRepatchWinMac()
     }
 
     func inspect(url: URL) {
@@ -178,42 +332,155 @@ final class ModStore: ObservableObject {
         }
     }
 
+    func queueInspect(url: URL, provides: [String]) {
+        installQueue.append((url, provides))
+        inspectNext()
+    }
+
+    /// True when every one of these files is somewhere under mods/.
+    func hasModFiles(_ names: [String]) -> Bool {
+        guard let dir = modsDir,
+              let walker = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil) else { return false }
+        var found = Set<String>()
+        for case let url as URL in walker { found.insert(url.lastPathComponent.lowercased()) }
+        return names.allSatisfy { found.contains($0.lowercased()) }
+    }
+
+    private func inspectNext() {
+        guard pendingReport == nil, !isAnalyzing else { return }
+        while !installQueue.isEmpty {
+            let next = installQueue.removeFirst()
+            // An earlier install may already have brought this dependency along.
+            if !next.provides.isEmpty, hasModFiles(next.provides) { continue }
+            inspect(url: next.url)
+            return
+        }
+    }
+
     func cancelPending() {
         if let staging = pendingReport?.stagingDir {
             try? FileManager.default.removeItem(at: staging)
         }
         pendingReport = nil
         statusMessage = "Cancelled. Nothing was added."
+        inspectNext()
     }
 
-    func installPending() {
+    func installPending(replacingBundled: Bool = false) {
         guard let report = pendingReport else { return }
+        let shipped = BundledDependencies.conflicts(report.installableFiles.compactMap(\.installTarget))
+        if !shipped.isEmpty && !replacingBundled {
+            bundledConflict = shipped
+            return
+        }
+        bundledConflict = nil
         guard let targetDir = modsDir else {
             statusMessage = "Please select your game folder first."
             return
         }
         let fm = FileManager.default
+        // Replaced files are kept here until the whole install has succeeded.
+        let backupDir = targetDir.appendingPathComponent(".install-backup-\(UUID().uuidString)", isDirectory: true)
+        var written: [(dest: URL, old: URL?)] = []
         do {
-            try fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
-            var installedCount = 0
+            try fm.createDirectory(at: backupDir, withIntermediateDirectories: true)
+            var installed = Set<String>()
             for item in report.installableFiles {
                 guard let rel = item.installTarget, !rel.isEmpty else { continue }
                 let dest = targetDir.appendingPathComponent(rel)
                 try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
                 if fm.fileExists(atPath: dest.path) {
-                    try fm.removeItem(at: dest)
+                    let old = backupDir.appendingPathComponent("\(written.count)")
+                    try fm.moveItem(at: dest, to: old)
+                    written.append((dest, old))
+                } else {
+                    written.append((dest, nil))
                 }
                 try fm.copyItem(at: item.sourceURL, to: dest)
-                installedCount += 1
+                installed.insert(rel.lowercased())
+
+                // Older versions put these loose in mods/. Clear an identical leftover copy.
+                let folder = rel.lowercased()
+                if folder.hasPrefix("plugins/") || folder.hasPrefix("profiles/") {
+                    let stale = targetDir.appendingPathComponent(dest.lastPathComponent)
+                    if fm.fileExists(atPath: stale.path), fm.contentsEqual(atPath: stale.path, andPath: dest.path) {
+                        let old = backupDir.appendingPathComponent("\(written.count)")
+                        try fm.moveItem(at: stale, to: old)
+                        written.append((stale, old))
+                    }
+                }
+            }
+            // 14: keep what was overwritten, outside mods so nothing loads it.
+            let replaced = written.filter { $0.old != nil }
+            if !replaced.isEmpty {
+                let keep = targetDir.deletingLastPathComponent()
+                    .appendingPathComponent("mods-replaced/\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(4))")
+                for entry in replaced {
+                    let rel = String(entry.dest.path.dropFirst(targetDir.path.count + 1))
+                    let dest = keep.appendingPathComponent(rel)
+                    try? fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    if let old = entry.old { try? fm.moveItem(at: old, to: dest) }
+                }
+            }
+            // Anything that could not be moved stays in the hidden backup folder.
+            if (try? fm.contentsOfDirectory(atPath: backupDir.path))?.isEmpty == true {
+                try? fm.removeItem(at: backupDir)
             }
             if let staging = report.stagingDir {
                 try? fm.removeItem(at: staging)
             }
             pendingReport = nil
             refresh()
-            statusMessage = "Added \(installedCount) file(s) from \(report.displayName)."
+            statusMessage = "Added \(installed.count) file(s) from \(report.displayName)."
+            inspectNext()
         } catch {
-            statusMessage = "Install failed: \(error.localizedDescription)"
+            // Undo newest first, so the mods folder ends up as it was.
+            var restored = true
+            for entry in written.reversed() {
+                try? fm.removeItem(at: entry.dest)
+                if let old = entry.old {
+                    do { try fm.moveItem(at: old, to: entry.dest) } catch { restored = false }
+                }
+            }
+            if restored { try? fm.removeItem(at: backupDir) }
+            refresh()
+            statusMessage = restored
+                ? "Install failed, nothing was changed: \(error.localizedDescription)"
+                : "Install failed. Your old files are in mods/\(backupDir.lastPathComponent)."
+        }
+    }
+
+    /// Renames a mod in place between `foo.dll`/`.asi` and `foo.dll.disabled`/`.asi.disabled`
+    /// so neither WinMac nor ViceHook can load it, without moving files into another folder.
+    private func applyDisabledExtension(in dir: URL, disabled: Set<String>) {
+        let fm = FileManager.default
+        let scanDirs: [(url: URL, prefix: String)] = [
+            (dir, ""),
+            (dir.appendingPathComponent("plugins", isDirectory: true), "plugins/")
+        ]
+        for scan in scanDirs {
+            guard let entries = try? fm.contentsOfDirectory(at: scan.url, includingPropertiesForKeys: [.isRegularFileKey]) else { continue }
+            for url in entries {
+                let rawName = url.lastPathComponent
+                let rawLower = rawName.lowercased()
+                let isDisabledExt = rawLower.hasSuffix(".dll.disabled") || rawLower.hasSuffix(".asi.disabled")
+                let isEnabledExt = rawLower.hasSuffix(".dll") || rawLower.hasSuffix(".asi")
+                guard isDisabledExt || isEnabledExt else { continue }
+                let activeName = isDisabledExt ? String(rawName.dropLast(".disabled".count)) : rawName
+                let activeLower = activeName.lowercased()
+                let wantDisabled = disabled.contains(scan.prefix + activeLower) || (scan.prefix.isEmpty && disabled.contains(activeLower))
+                if wantDisabled && isEnabledExt {
+                    let target = scan.url.appendingPathComponent(activeName + ".disabled")
+                    if !fm.fileExists(atPath: target.path) {
+                        try? fm.moveItem(at: url, to: target)
+                    }
+                } else if !wantDisabled && isDisabledExt {
+                    let target = scan.url.appendingPathComponent(activeName)
+                    if !fm.fileExists(atPath: target.path) {
+                        try? fm.moveItem(at: url, to: target)
+                    }
+                }
+            }
         }
     }
 
@@ -225,6 +492,7 @@ final class ModStore: ObservableObject {
         } else {
             disabled.remove(mod.id)
         }
+        applyDisabledExtension(in: dir, disabled: disabled)
         writeDisabledSet(disabled, in: dir)
         refresh()
         statusMessage = "\(mod.fileName) \(mod.enabled ? "disabled" : "enabled")."
@@ -249,6 +517,7 @@ final class ModStore: ObservableObject {
         disabled.insert("sixm.dll")
         disabled.remove("vicehook.dll")
         disabled.remove("vicemenu.asi")
+        applyDisabledExtension(in: dir, disabled: disabled)
         writeDisabledSet(disabled, in: dir)
         refresh()
         statusMessage = "Switched to Single-Player (SixM disabled, ViceHook/VINCO enabled)."
@@ -261,6 +530,7 @@ final class ModStore: ObservableObject {
         disabled.insert("vicemenu.asi")
         disabled.remove("sixm_host.dll")
         disabled.remove("sixm.dll")
+        applyDisabledExtension(in: dir, disabled: disabled)
         writeDisabledSet(disabled, in: dir)
         refresh()
         statusMessage = "Switched to Multiplayer (ViceHook/VINCO disabled, SixM enabled)."
@@ -268,15 +538,18 @@ final class ModStore: ObservableObject {
 
     func setAllModsEnabled(_ enabled: Bool) {
         guard let dir = modsDir else { return }
-        let disabled: Set<String> = enabled ? [] : Set(installedMods.map(\.id))
+        // Libraries stay on, since plugins depend on them.
+        let disabled: Set<String> = enabled ? [] : Set(installedMods.filter { $0.tag != "Library" }.map(\.id))
+        applyDisabledExtension(in: dir, disabled: disabled)
         writeDisabledSet(disabled, in: dir)
         refresh()
-        statusMessage = enabled ? "Enabled all \(installedMods.count) mods." : "Disabled all \(installedMods.count) mods."
+        statusMessage = enabled ? "Enabled all \(installedMods.count) mods." : "Disabled \(disabled.count) mods. Libraries stay on."
     }
 
     func removeMod(_ mod: InstalledMod) {
         do {
-            try FileManager.default.removeItem(at: mod.url)
+            var trashed: NSURL?
+            try FileManager.default.trashItem(at: mod.url, resultingItemURL: &trashed)
             if let dir = modsDir {
                 var disabled = readDisabledSet(in: dir)
                 if disabled.remove(mod.id) != nil {
@@ -284,11 +557,94 @@ final class ModStore: ObservableObject {
                 }
             }
             refresh()
-            statusMessage = "Removed \(mod.fileName)."
+            statusMessage = "Moved \(mod.fileName) to the Trash."
+            if let trashed = trashed as URL? {
+                undoAction = UndoAction(label: "removing \(mod.fileName)") { [weak self] in
+                    self?.restoreRemoved(mod, from: trashed)
+                }
+            }
         } catch {
             statusMessage = "Could not remove \(mod.fileName): \(error.localizedDescription)"
         }
     }
+
+    /// Detects if a WinMac update wiped any bundled patch sentinels and automatically reapplies them.
+    func checkAndAutoRepatchWinMac() {
+        guard let root = repoRoot,
+              let patchDir = Bundle.main.resourceURL?.appendingPathComponent("winmac-nui-patch", isDirectory: true) else { return }
+        let script = patchDir.appendingPathComponent("apply-nui-patch.py")
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: script.path) else { return }
+
+        // Only auto-repatch if the user has already patched at least once (or has WinMac repo checked out).
+        let mbPath = root.appendingPathComponent("tools/macos/metal-bridge.sh")
+        let modsPath = root.appendingPathComponent("apps/winmac/src/mods.rs")
+        let libPath = root.appendingPathComponent("crates/winmac-gpu/src/lib.rs")
+        guard fm.fileExists(atPath: mbPath.path), fm.fileExists(atPath: modsPath.path) else { return }
+
+        let mbText = (try? String(contentsOf: mbPath, encoding: .utf8)) ?? ""
+        let modsText = (try? String(contentsOf: modsPath, encoding: .utf8)) ?? ""
+        let libText = (try? String(contentsOf: libPath, encoding: .utf8)) ?? ""
+        let needsPatch = !mbText.contains("mod_nui_call,")
+            || !modsText.contains("start_sixm_copy_watcher")
+            || !libText.contains("pub mod nui_stage;")
+        guard needsPatch else { return }
+        guard !isAutoRepatching else { return }
+        isAutoRepatching = true
+        statusMessage = "WinMac update detected — reapplying patches…"
+
+        Task.detached(priority: .utility) {
+            func run(_ exe: String, _ args: [String]) -> (Int32, String) {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: exe)
+                p.arguments = args
+                p.currentDirectoryURL = root
+                var env = ProcessInfo.processInfo.environment
+                env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(NSHomeDirectory())/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+                p.environment = env
+                let pipe = Pipe()
+                p.standardOutput = pipe
+                p.standardError = pipe
+                do {
+                    try p.run()
+                    p.waitUntilExit()
+                    let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                    return (p.terminationStatus, out)
+                } catch {
+                    return (-1, error.localizedDescription)
+                }
+            }
+            let (s1, o1) = run("/usr/bin/python3", [script.path, root.path, "--features", "nui,mod_filter,pause_menu"])
+            guard s1 == 0 else {
+                await MainActor.run {
+                    self.isAutoRepatching = false
+                    self.statusMessage = "Auto-repatch failed: \(o1.suffix(120))"
+                }
+                return
+            }
+            let mingw = fm.fileExists(atPath: "/opt/homebrew/bin/x86_64-w64-mingw32-gcc")
+                ? "/opt/homebrew/bin/x86_64-w64-mingw32-gcc" : "/usr/local/bin/x86_64-w64-mingw32-gcc"
+            let (s2, o2) = run("/bin/sh", ["tools/macos/metal-bridge.sh", "target/metal", mingw])
+            guard s2 == 0 else {
+                await MainActor.run {
+                    self.isAutoRepatching = false
+                    self.statusMessage = "Auto-repatch bridge build failed: \(o2.suffix(120))"
+                }
+                return
+            }
+            let (s3, o3) = run("/usr/bin/env", ["cargo", "build", "--release", "-p", "winmac", "--target", "x86_64-pc-windows-gnullvm"])
+            await MainActor.run {
+                self.isAutoRepatching = false
+                if s3 == 0 {
+                    self.statusMessage = "WinMac updated — patches reapplied and rebuilt."
+                } else {
+                    self.statusMessage = "Auto-repatch build failed: \(o3.suffix(120))"
+                }
+            }
+        }
+    }
+
+    private var isAutoRepatching = false
 
     func openModsFolder() {
         guard let dir = modsDir else { return }
@@ -296,19 +652,21 @@ final class ModStore: ObservableObject {
         NSWorkspace.shared.open(dir)
     }
 
-    func launchGameWithMods() {
-        guard let root = repoRoot else {
-            statusMessage = "Could not locate WinMac repo root next to this app."
+    /// Every launch states what it is for. Anything that does not say is Story Mode.
+    func launchGameWithMods(_ context: LaunchContext = .story) {
+        guard let launcher = launcherURL, let root = launchRoot else {
+            statusMessage = "repro-native.sh not found. Choose it in Settings → Tools."
             return
         }
         guard !gameExePath.isEmpty, FileManager.default.fileExists(atPath: gameExePath) else {
             statusMessage = "Select your game executable first."
             return
         }
+        guard prepareModsFolder() else { return }
+        checkAndAutoRepatchWinMac()
         isLaunching = true
         statusMessage = "Launching game with WinMac mods..."
 
-        let launcher = root.appendingPathComponent("tools/macos/repro-native.sh")
         var env = ProcessInfo.processInfo.environment
         env["WINMAC_MODS"] = "1"
         env["WINMAC_PREWARM"] = "auto"
@@ -336,24 +694,110 @@ final class ModStore: ObservableObject {
             }
         }
 
+        // Ensure the Online overlay only stays active for multiplayer sessions.
+        if !context.isMultiplayer {
+            FasterMPOverlay.shared.stopTracking()
+        }
+        // Multiplayer variables never carry over from the shell or saved WinMac settings.
+        for key in env.keys where key.hasPrefix("SIXM_") || key.hasPrefix("LARP_") { env[key] = nil }
+        if context.isMultiplayer, let mods = modsDir {
+            let wine = { (url: URL) in "Z:" + url.path.replacingOccurrences(of: "/", with: "\\") }
+            try? FileManager.default.createDirectory(at: FasterMP.dataRoot, withIntermediateDirectories: true)
+            env["SIXM_LAUNCH_JOIN"] = "1"
+            // Edge WebView2 cannot install under Wine; prevent the failed installer popup.
+            env["SIXM_NO_WEBVIEW2_INSTALL"] = "1"
+            // Always keep game keys working in multiplayer while a menu is open.
+            env["SIXM_KEEP_KEYS"] = "1"
+            env["LARP_MODS"] = wine(mods)
+            env["LARP_DATA_DIR"] = wine(FasterMP.dataRoot)
+            // Disable all personal/cheat mods cleanly inside WinMac without moving files.
+            env["WINMAC_MODS_ONLINE_ONLY"] = "1"
+        } else if context.isVanilla {
+            env["WINMAC_MODS_SKIP"] = "*"
+        } else {
+            env["WINMAC_MODS_SKIP"] = "sixm.dll,sixm_host.dll"
+        }
+
+        // WINMAC_MODS alone loads mods/ beside winmac.exe, not beside the game. Name the folder
+        // this app manages, so that switching a mod off (and setting SixM aside) takes effect.
+        if let mods = modsDir {
+            env["WINMAC_MODS"] = nil
+            env["WINMAC_MODS_DIR"] = "Z:" + mods.path.replacingOccurrences(of: "/", with: "\\")
+        }
+
+        // Ask Wine to log every DLL it loads, so mod loading can be checked.
+        env["WINEDEBUG"] = [env["WINEDEBUG"], "+loaddll"].compactMap { $0 }.joined(separator: ",")
+
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/bash")
-        proc.arguments = [launcher.path, gameExePath]
-        proc.currentDirectoryURL = root
+        let run = spaceFreePaths(launcher: launcher, root: root)
+        proc.arguments = [run.script, gameExePath]
+        proc.currentDirectoryURL = URL(fileURLWithPath: run.root)
+        env["PWD"] = run.root
         proc.environment = env
+
+        // Fixed copies, so they can be handed to the task below.
+        let environment = env
+        let quitAfter = UserDefaults.standard.string(forKey: "onLaunch") == "quit"
+        Task {
+            // Add bundled files first, so the backup and the log list what the game will really load.
+            BundledDependencies.prepare(self, multiplayer: context.isMultiplayer || context.isVanilla)
+            refresh()
+            await autoBackup()
+            statusMessage = "Launching game with WinMac mods..."
+            if let mods = modsDir {
+                do {
+                    let disabled = Set(installedMods.filter { !$0.enabled }.map(\.id))
+                    try OnlineParking.park(mods, context: context, disabled: disabled)
+                    try context.prepareJoinFiles(mods: mods)
+                } catch {
+                    OnlineParking.restore(mods, keeping: Set(installedMods.filter { !$0.enabled }.map(\.id)))
+                    isLaunching = false
+                    statusMessage = "Could not prepare the launch: \(error.localizedDescription)"
+                    return
+                }
+            }
+            launchIsMultiplayer = context.isMultiplayer
+            launchIsVanilla = context.isVanilla
+            startGame(proc, environment: environment, root: root, quitAfter: quitAfter)
+            context.keepJoinFresh(while: self)
+        }
+    }
+
+    private func startGame(_ proc: Process, environment: [String: String], root: URL, quitAfter: Bool) {
         // Capture stdout/stderr so black screens, shader compilation, and mod errors are always inspectable.
         let logsDir = root.appendingPathComponent("bench-logs", isDirectory: true)
         try? FileManager.default.createDirectory(at: logsDir, withIntermediateDirectories: true)
         let logURL = logsDir.appendingPathComponent("mod-loader-last.log")
+        // Keep the previous run, so relaunching does not erase the evidence.
+        let previousURL = logsDir.appendingPathComponent("mod-loader-previous.log")
+        try? FileManager.default.removeItem(at: previousURL)
+        try? FileManager.default.moveItem(at: logURL, to: previousURL)
         FileManager.default.createFile(atPath: logURL.path, contents: nil)
-        if let fh = try? FileHandle(forWritingTo: logURL) {
-            proc.standardOutput = fh
-            proc.standardError = fh
+        let logHandle = try? FileHandle(forWritingTo: logURL)
+        if let logHandle {
+            let header = diagnosticSummary(environment: environment) + "\n=== Launcher output ===\n"
+            try? logHandle.write(contentsOf: Data(header.utf8))
+            proc.standardOutput = logHandle
+            proc.standardError = logHandle
         }
+        let started = Date()
         proc.terminationHandler = { [weak self] p in
+            let how = p.terminationReason == .uncaughtSignal ? "killed by signal" : "exit code"
+            let footer = "\n=== Launcher ended: \(how) \(p.terminationStatus) after \(Int(Date().timeIntervalSince(started))) s ===\n"
+            _ = try? logHandle?.seekToEnd()
+            try? logHandle?.write(contentsOf: Data(footer.utf8))
             Task { @MainActor in
+                let seconds = Int(Date().timeIntervalSince(started))
+                // A quick or failed exit keeps the loader open, so the error can be read.
+                let quitting = quitAfter && p.terminationReason == .exit && p.terminationStatus == 0 && seconds >= 15
                 self?.isLaunching = false
+                FasterMPOverlay.shared.stopTracking()
                 self?.statusMessage = "Game exited (code \(p.terminationStatus)). Log: bench-logs/mod-loader-last.log"
+                if self?.launchIsVanilla != true { self?.reportFailedMods() }
+                self?.sessionEnded(seconds: seconds, quitting: quitting)
+                self?.reportMultiplayerFailures(since: started)
+                if quitting { NSApp.terminate(nil) }
             }
         }
         do {
@@ -361,7 +805,25 @@ final class ModStore: ObservableObject {
         } catch {
             isLaunching = false
             statusMessage = "Launch failed: \(error.localizedDescription)"
+            try? logHandle?.write(contentsOf: Data("Launch failed: \(error.localizedDescription)\n".utf8))
+            NSApp.unhide(nil)
         }
+    }
+
+    /// Wine breaks on paths with spaces, so run such a checkout through a space-free link.
+    private func spaceFreePaths(launcher: URL, root: URL) -> (script: String, root: String) {
+        let original = (script: launcher.path, root: root.path)
+        guard root.path.contains(" "), launcher.path.hasPrefix(root.path + "/") else { return original }
+        let fm = FileManager.default
+        let cache = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/leonida-mod-loader")
+        let link = cache.appendingPathComponent("winmac-root").path
+        guard !link.contains(" ") else { return original }
+        do {
+            try fm.createDirectory(at: cache, withIntermediateDirectories: true)
+            if (try? fm.destinationOfSymbolicLink(atPath: link)) != nil { try fm.removeItem(atPath: link) }
+            try fm.createSymbolicLink(atPath: link, withDestinationPath: root.path)
+        } catch { return original }
+        return (link + String(launcher.path.dropFirst(root.path.count)), link)
     }
 
     private func loadOrderURL(in dir: URL) -> URL {
@@ -408,5 +870,246 @@ final class ModStore: ObservableObject {
         }
         let content = lines.joined(separator: "\n") + "\n"
         try? content.write(to: url, atomically: true, encoding: .utf8)
+    }
+}
+
+// MARK: - Diagnostics
+
+extension ModStore {
+    /// Says so when FasterMP logged that its browser UI did not start.
+    fileprivate func reportMultiplayerFailures(since start: Date) {
+        guard launchIsMultiplayer, let url = modsDir?.appendingPathComponent("sixm-host.log"),
+              let changed = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
+              changed >= start, let data = try? Data(contentsOf: url) else { return }
+        let log = String(decoding: data.suffix(200_000), as: UTF8.self)
+        if log.contains("webview2: install failed") || log.contains("could not preload NUI") {
+            statusMessage = "Multiplayer UI failed to load: WebView2 is unavailable under Wine. See Logs."
+        }
+    }
+
+    /// Setup facts that usually explain why mods did not load.
+    func diagnosticSummary(environment: [String: String]? = nil) -> String {
+        let fm = FileManager.default
+        var out = ["=== Leonida Mod Loader diagnostics ===",
+                   "Date: \(Date())",
+                   "macOS: \(ProcessInfo.processInfo.operatingSystemVersionString)",
+                   "Memory: \(ProcessInfo.processInfo.physicalMemory / 1_073_741_824) GB",
+                   "Launch script: \(launcherURL?.path ?? "NOT FOUND")",
+                   "WinMac folder: \(launchRoot?.path ?? "NOT FOUND")",
+                   "Game executable: \(gameExePath.isEmpty ? "NOT SET" : gameExePath)",
+                   "Mods folder: \(modsDir?.path ?? "NOT SET")"]
+
+        if !gameExePath.isEmpty {
+            if !fm.fileExists(atPath: gameExePath) {
+                out.append("WARNING: the game executable does not exist.")
+            }
+        }
+
+        out.append("")
+        out.append("Mods (\(installedMods.count)):")
+        if installedMods.isEmpty { out.append("WARNING: no .dll or .asi files found in the mods folder.") }
+        for mod in installedMods {
+            let hash = FileHash.sha256(mod.url).map { String($0.prefix(12)) } ?? "UNREADABLE"
+            out.append("  [\(mod.enabled ? "on" : "off")] \(mod.fileName), \(mod.size) bytes, sha256 \(hash)")
+        }
+        if hasSinglePlayerMultiplayerConflict {
+            out.append("WARNING: SixM and ViceHook are both enabled.")
+        }
+        if let dir = modsDir,
+           let order = try? String(contentsOf: loadOrderURL(in: dir), encoding: .utf8) {
+            out.append("")
+            out.append("loadorder.txt:")
+            out.append(order)
+        }
+
+        if let environment {
+            out.append("")
+            out.append("WINMAC settings:")
+            for key in environment.keys.filter({ $0.hasPrefix("WINMAC_") || $0.hasPrefix("SIXM_") }).sorted() {
+                let secret = ["TOKEN", "SECRET", "PASSWORD"].contains { key.contains($0) }
+                out.append("  \(key)=\(secret ? "(hidden)" : environment[key] ?? "")")
+            }
+        }
+        // Hide the account name, since people share these reports.
+        return out.joined(separator: "\n").replacingOccurrences(of: NSHomeDirectory(), with: "~") + "\n"
+    }
+
+    /// Puts the current setup and the end of the last launch log on the clipboard.
+    func copyDiagnostics() {
+        var report = diagnosticSummary() + "\n=== Load check ===\n" + modStatusText() + "\n"
+        if let url = launchRoot?.appendingPathComponent("bench-logs/mod-loader-last.log"),
+           let data = try? Data(contentsOf: url) {
+            let tail = String(decoding: data, as: UTF8.self)
+                .components(separatedBy: "\n").suffix(200).joined(separator: "\n")
+            report += "\n=== Last launch log (last 200 lines) ===\n"
+            report += tail.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+        } else {
+            report += "\nNo launch log found.\n"
+        }
+        // FasterMP explains startup failures in its own logs, beside its DLL.
+        for name in ["sixm-host.log", "sixm-title-fault.log"] {
+            guard let url = modsDir?.appendingPathComponent(name),
+                  let data = try? Data(contentsOf: url) else {
+                report += "\nNo \(name) found.\n"
+                continue
+            }
+            let tail = String(decoding: data, as: UTF8.self)
+                .components(separatedBy: "\n").suffix(100).joined(separator: "\n")
+            report += "\n=== \(name) (last 100 lines) ===\n"
+            report += tail.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+        }
+        // Every input and UI line from the whole run, which the short tails above can miss.
+        if let url = modsDir?.appendingPathComponent("sixm-host.log"), let data = try? Data(contentsOf: url) {
+            let lines = String(decoding: data.suffix(2_000_000), as: UTF8.self).components(separatedBy: "\n")
+                .filter { line in ["input:", "webview2:", "menu:", "NUI"].contains { line.contains($0) } }
+                .suffix(150).joined(separator: "\n")
+            report += "\n=== FasterMP input and UI lines ===\n" + lines.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(report, forType: .string)
+        statusMessage = "Diagnostics copied. Paste them into your bug report."
+    }
+}
+
+
+// MARK: - In-game mod status
+
+extension ModStore {
+    /// Which mods Wine reported loading during the last launch.
+    func modStatusText() -> String {
+        refresh()
+        // Wine's loader and WinMac's own mod loader report a loaded DLL differently.
+        var loads: [String] = []
+        var deferred: [String] = []
+        if let url = launchRoot?.appendingPathComponent("bench-logs/mod-loader-last.log"),
+           let data = try? Data(contentsOf: url) {
+            for raw in cleanLog(data).lowercased().components(separatedBy: "\n") {
+                let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if line.contains("loaddll") && line.contains("loaded l\"") {
+                    loads.append(line)
+                } else if line.hasPrefix("mod "),
+                          line.dropFirst(4).drop(while: { $0 == " " }).hasPrefix("loaded ") {
+                    loads.append(line + "\"")  // same ending as Wine's quoted path
+                } else if line.contains("mods: loadlibraryw failed") {
+                    loads.append("")  // proof the loader ran, so failures still show
+                } else if line.contains("mods: deferred .asi to plugin host") {
+                    deferred.append(line)
+                }
+            }
+        }
+        var lines = [gameRunning ? "Mods (game running)" : "Mods (last launch)"]
+        if loads.isEmpty {
+            lines.append("Cannot verify: the log has no DLL load messages.")
+        }
+        if installedMods.isEmpty { lines.append("No mods installed.") }
+        for mod in installedMods {
+            let seen = loads.contains { $0.contains("mods") && $0.contains("\\\(mod.id)\"") }
+            // Handed to an ASI host, which may not log it: not proof of failure.
+            let hostLoaded = loads.contains { $0.contains("\\vicehook.dll\"") }
+            let handedOff = (hostLoaded && mod.id.hasSuffix(".asi"))
+                || deferred.contains { $0.contains("\\\(mod.id) ") }
+            let state: String
+            if seen {
+                state = mod.enabled ? "✅ loaded" : "⚠️ loaded, although off"
+            } else if !mod.enabled {
+                state = "➖ off"
+            } else {
+                state = loads.isEmpty || handedOff ? "❔ unknown" : "❌ not seen loading"
+            }
+            lines.append("\(mod.fileName): \(state)")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+/// A click-through panel toggled by Control+Option+M, even while the game has focus.
+@MainActor
+final class ModHUD {
+    static let shared = ModHUD()
+    private var panel: NSPanel?
+    private var content: (() -> String)?
+    private var hotKey: EventHotKeyRef?
+
+    func register(_ content: @escaping () -> String) {
+        self.content = content
+        guard hotKey == nil else { return }
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { ModHUD.shared.toggle() } }
+            return noErr
+        }, 1, &spec, nil, nil)
+        let id = EventHotKeyID(signature: OSType(0x4C4D4844), id: 1)
+        RegisterEventHotKey(UInt32(kVK_ANSI_M), UInt32(controlKey | optionKey), id,
+                            GetApplicationEventTarget(), 0, &hotKey)
+    }
+
+    func toggle() {
+        if let open = panel {
+            open.orderOut(nil)
+            panel = nil
+            return
+        }
+        let label = NSTextField(wrappingLabelWithString: content?() ?? "")
+        label.font = .monospacedSystemFont(ofSize: 14, weight: .medium)
+        label.textColor = .white
+        label.preferredMaxLayoutWidth = 520
+        let size = label.sizeThatFits(NSSize(width: 520, height: 2000))
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: size.width + 32, height: size.height + 32))
+        label.frame = NSRect(x: 16, y: 16, width: size.width, height: size.height)
+        box.addSubview(label)
+        box.wantsLayer = true
+        box.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.85).cgColor
+        box.layer?.cornerRadius = 12
+
+        let new = NSPanel(contentRect: box.frame, styleMask: [.borderless, .nonactivatingPanel],
+                          backing: .buffered, defer: false)
+        new.isOpaque = false
+        new.backgroundColor = .clear
+        new.level = .screenSaver
+        new.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        new.hidesOnDeactivate = false
+        new.ignoresMouseEvents = true
+        new.isReleasedWhenClosed = false
+        new.contentView = box
+        if let screen = NSScreen.main {
+            new.setFrameTopLeftPoint(NSPoint(x: screen.frame.minX + 24, y: screen.frame.maxY - 48))
+        }
+        new.orderFrontRegardless()
+        panel = new
+    }
+}
+
+// MARK: - Game detection
+
+extension ModStore {
+    /// Checks every 5 seconds whether the game's process exists, however it was started.
+    func watchGame() {
+        Task { [weak self] in
+            while !Task.isCancelled {
+                guard let exe = self?.gameExePath else { return }
+                let name = URL(fileURLWithPath: exe).lastPathComponent.lowercased()
+                let running = await Task.detached(priority: .utility) { Self.processExists(name) }.value
+                // Publish only changes, to avoid redrawing the window while playing.
+                if self?.gameRunning != running { self?.gameRunning = running }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    nonisolated static func processExists(_ exeName: String) -> Bool {
+        guard exeName.hasSuffix(".exe") else { return false }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/ps")
+        proc.arguments = ["-axww", "-o", "command="]
+        let out = Pipe()
+        proc.standardOutput = out
+        do { try proc.run() } catch { return false }
+        // Read before waiting, so a long process list cannot fill the pipe and hang.
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        return String(decoding: data, as: UTF8.self).lowercased()
+            .split(separator: "\n")
+            // The launch script has the game path in its arguments but is not the game.
+            .contains { $0.contains(exeName) && !$0.contains(".sh ") }
     }
 }

@@ -58,7 +58,43 @@ enum ModAnalyzer {
     private static let knownHostBridges: Set<String> = ["sixm_host.dll", "vise_core.dll"]
     private static let overlayIpcMarker = "Local\\gta6master.v1."
 
+    // Proxy, helper-library and disabled-folder rules are adapted from
+    // Florida Driving Sim's apps/fds-run/src/mods.rs (GPL-3.0-or-later).
+    static let proxyStubs: Set<String> = [
+        "dxgi.dll", "d3d12.dll", "d3d11.dll", "dinput8.dll", "xinput1_4.dll",
+        "xinput1_3.dll", "version.dll", "winmm.dll", "bink2w64.dll", "dsound.dll"
+    ]
+
+    static func isHelperLibrary(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        guard lower.hasSuffix(".dll") else { return false }
+        let exact = ["ucrtbase.dll", "dxil.dll", "dxcompiler.dll", "zlib1.dll", "zlibwapi.dll",
+                     "libcurl.dll", "libssl.dll", "libcrypto.dll", "d3dx9_43.dll", "d3dx11_43.dll"]
+        let prefixes = ["vcruntime", "msvcp", "msvcr", "concrt", "vccorlib", "api-ms-", "ext-ms-",
+                        "d3dcompiler_", "lua5", "luau", "luajit", "minhook", "libgcc_", "libstdc++",
+                        "libwinpthread", "libssl-", "libcrypto-"]
+        return exact.contains(lower) || prefixes.contains { lower.hasPrefix($0) }
+    }
+
+    /// A mod folder is zipped first, so it gets the same checks as an archive.
+    private static func analyzeFolder(url: URL) -> ModAnalysisReport {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let zip = folder.appendingPathComponent("\(url.lastPathComponent).zip")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        process.arguments = ["-c", "-k", url.path, zip.path]
+        do {
+            try process.run()
+            process.waitUntilExit()
+        } catch {
+            return analyzeSingleFile(url: url)
+        }
+        return process.terminationStatus == 0 ? analyzeZip(url: zip) : analyzeSingleFile(url: url)
+    }
+
     static func analyze(url: URL) -> ModAnalysisReport {
+        if url.hasDirectoryPath { return analyzeFolder(url: url) }
         let ext = url.pathExtension.lowercased()
         if ext == "zip" {
             return analyzeZip(url: url)
@@ -126,6 +162,14 @@ enum ModAnalyzer {
         )
     }
 
+    /// VISE plugins do nothing when WinMac loads them directly.
+    private static func isVisePlugin(_ url: URL) -> Bool {
+        guard url.pathExtension.lowercased() == "asi" else { return false }
+        if url.lastPathComponent.lowercased() == "vise-luau.asi" { return true }
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
+        return data.range(of: Data("vise_plugin_init".utf8)) != nil
+    }
+
     private static func analyzeZip(url: URL) -> ModAnalysisReport {
         let fm = FileManager.default
         let tempDir = fm.temporaryDirectory.appendingPathComponent("winmac-mod-inspect-\(UUID().uuidString)")
@@ -143,11 +187,11 @@ enum ModAnalyzer {
 
         // Use Python's zipfile module so non-ASCII filenames in Windows zips never abort extraction.
         let extractScript = """
-        import pathlib, sys, zipfile
+        import hashlib, pathlib, sys, zipfile
         src = sys.argv[1]
         dst = pathlib.Path(sys.argv[2])
         with zipfile.ZipFile(src, 'r') as z:
-            for i, info in enumerate(z.infolist()):
+            for info in z.infolist():
                 if info.is_dir():
                     continue
                 name = info.filename.replace('\\\\', '/')
@@ -160,7 +204,10 @@ enum ModAnalyzer {
                         p.encode('ascii')
                         safe_parts.append(p)
                     except UnicodeEncodeError:
-                        safe_parts.append(f'non_ascii_{i}_{len(safe_parts)}')
+                        # Same name in, same name out, so files stay together. Keep the extension.
+                        ext = pathlib.PurePosixPath(p).suffix
+                        ext = ext if ext.isascii() else ''
+                        safe_parts.append('non_ascii_' + hashlib.sha1(p.encode('utf-8')).hexdigest()[:8] + ext)
                 out = dst.joinpath(*safe_parts)
                 out.parent.mkdir(parents=True, exist_ok=True)
                 out.write_bytes(z.read(info))
@@ -205,8 +252,15 @@ enum ModAnalyzer {
         var companionCount = 0
         var luaScriptCount = 0
         var skippedExeCount = 0
-        let companionDirs: Set<String> = ["scripts", "thumbs", "plugins", "data", "configs", "assets", "fonts", "music", "radio-menu-theme", "linux-bridge"]
-        let companionExts: Set<String> = ["tsv", "csv", "ini", "toml", "json", "cfg", "lua", "png", "jpg", "jpeg", "webp", "lsix", "ttf", "otf"]
+        // Plugins built for another CPU, judged after we know whether a 64-bit copy exists.
+        var otherArch: [(item: AnalyzedFile, result: PluginInspection)] = []
+        var x64Names = Set<String>()
+        let companionDirs: Set<String> = [
+            "scripts", "thumbs", "plugins", "data", "configs", "assets",
+            "fonts", "music", "radio-menu-theme", "linux-bridge", "profiles",
+            "artwork", "ui", "media", "images", "icons", "textures", "locale", "locales", "lang",
+        ]
+        let companionExts: Set<String> = ["tsv", "csv", "ini", "toml", "json", "cfg", "lua", "luau", "png", "jpg", "jpeg", "webp", "lsix", "ttf", "otf"]
         let proxyDllNames: Set<String> = ["dinput8.dll", "winmm.dll", "version.dll", "dsound.dll", "xinput1_3.dll", "xinput1_4.dll"]
 
         let basePath = tempDir.resolvingSymlinksInPath().path
@@ -230,6 +284,11 @@ enum ModAnalyzer {
                 let size = ((try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize).map(Int64.init) ?? 0
                 let lowerParts = rel.lowercased().split(separator: "/").map(String.init)
 
+                // Mod authors park unused files in these.
+                if fileName.hasPrefix("._") || lowerParts.dropLast().contains(where: { $0 == "disabled" || $0 == "__macosx" || $0.hasPrefix(".") }) {
+                    continue
+                }
+
                 if let ovIdx = lowerParts.firstIndex(of: "override"), ovIdx < lowerParts.count - 1 {
                     let subRel = rel.split(separator: "/").dropFirst(ovIdx).joined(separator: "/")
                     let item = AnalyzedFile(
@@ -245,10 +304,14 @@ enum ModAnalyzer {
 
                 if ext == "dll" || ext == "asi" {
                     let peResult = inspectPlugin(url: fileURL, relativeName: rel)
-                    findings.append(contentsOf: peResult.findings)
-                    if peResult.isError { hasError = true }
-                    if peResult.isWarn { hasWarn = true }
-                    safety = maxSafety(safety, peResult.safety)
+                    let wrongArch = peResult.arch != nil && peResult.arch != "x86-64"
+                    if !wrongArch {
+                        findings.append(contentsOf: peResult.findings)
+                        if peResult.isError { hasError = true }
+                        if peResult.isWarn { hasWarn = true }
+                        safety = maxSafety(safety, peResult.safety)
+                        if peResult.arch == "x86-64" { x64Names.insert(fileName.lowercased()) }
+                    }
                     pluginNames.insert(fileName.lowercased())
 
                     if proxyDllNames.contains(fileName.lowercased()) {
@@ -265,7 +328,9 @@ enum ModAnalyzer {
                     if let modsIdx = lowerParts.firstIndex(of: "mods"), modsIdx < lowerParts.count - 1 {
                         targetRel = rel.split(separator: "/").dropFirst(modsIdx + 1).joined(separator: "/")
                     } else if let plugIdx = lowerParts.firstIndex(of: "plugins"), plugIdx < lowerParts.count - 1 {
-                        targetRel = rel.split(separator: "/").dropFirst(plugIdx + 1).joined(separator: "/")
+                        // WinMac loads only the top of mods/, but VISE loads its own plugins from mods/plugins/.
+                        let keep = isVisePlugin(fileURL) ? plugIdx : plugIdx + 1
+                        targetRel = rel.split(separator: "/").dropFirst(keep).joined(separator: "/")
                     } else {
                         targetRel = fileName
                     }
@@ -275,8 +340,12 @@ enum ModAnalyzer {
                         isPlugin: true, isOverride: false, isSkippedExe: false,
                         arch: peResult.arch, installTarget: targetRel, sourceURL: fileURL
                     )
-                    allFiles.append(item)
-                    installable.append(item)
+                    if wrongArch {
+                        otherArch.append((item, peResult))
+                    } else {
+                        allFiles.append(item)
+                        installable.append(item)
+                    }
                 } else if ext == "exe" {
                     skippedExeCount += 1
                     allFiles.append(AnalyzedFile(
@@ -313,6 +382,51 @@ enum ModAnalyzer {
                     ))
                 }
             }
+        }
+
+        for (item, result) in otherArch {
+            if x64Names.contains(item.fileName.lowercased()) {
+                // Installing both would let one overwrite the other, so leave this one out.
+                allFiles.append(AnalyzedFile(
+                    relativePath: item.relativePath, fileName: item.fileName, size: item.size,
+                    isPlugin: false, isOverride: false, isSkippedExe: false,
+                    arch: item.arch, installTarget: nil, sourceURL: item.sourceURL
+                ))
+                findings.append(Finding(
+                    level: .info,
+                    title: "Skipping \(item.relativePath)",
+                    detail: "The archive also has a 64-bit copy of this file, which will be installed instead."
+                ))
+            } else {
+                allFiles.append(item)
+                installable.append(item)
+                findings.append(contentsOf: result.findings)
+                if result.isError { hasError = true }
+                if result.isWarn { hasWarn = true }
+                safety = maxSafety(safety, result.safety)
+            }
+        }
+
+        // A proxy DLL next to a real plugin is only a loader stub. VISE bundles keep theirs.
+        let names = installable.filter { $0.isPlugin }.map { $0.fileName.lowercased() }
+        if !names.contains("vise_core.dll"),
+           names.contains(where: { !proxyStubs.contains($0) && !isHelperLibrary($0) }) {
+            for stub in installable where stub.isPlugin && proxyStubs.contains(stub.fileName.lowercased()) {
+                findings.append(Finding(level: .info, title: "Leaving out \(stub.fileName)",
+                                        detail: "It is a Windows loader stub. The plugin beside it loads without it."))
+            }
+            installable.removeAll { $0.isPlugin && proxyStubs.contains($0.fileName.lowercased()) }
+        }
+
+        let sharedTargets = Dictionary(grouping: installable) { ($0.installTarget ?? "").lowercased() }
+            .filter { $0.value.count > 1 }
+        for (target, items) in sharedTargets.sorted(by: { $0.key < $1.key }) {
+            hasWarn = true
+            findings.append(Finding(
+                level: .warn,
+                title: "\(items.count) files would be saved as \(target)",
+                detail: "Only the last one is kept: \(items.map(\.relativePath).joined(separator: ", ")). Check the mod's readme for which version you need."
+            ))
         }
 
         if pluginNames.contains("sixm_host.dll") && pluginNames.contains("sixm.dll") {

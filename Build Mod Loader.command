@@ -11,17 +11,41 @@ swiftc -target arm64-apple-macosx15.0 -O \
     "$src/Core/Analyzer.swift" \
     "$src/Core/ModStore.swift" \
     "$src/Core/FileHash.swift" \
+    "$src/Core/QoL.swift" \
+    "$src/Core/Updater.swift" \
+    "$src/Core/BundledDependencies.swift" \
+    "$src/Core/Comfort.swift" \
+    "$src/Core/Theme.swift" \
     "$src/SixM/SixMUIMonitor.swift" \
     "$src/SixM/SixMUIView.swift" \
+    "$src/SixM/FasterMPOverlay.swift" \
     "$src/Views/SetupWizardView.swift" \
     "$src/Views/SupportedModsView.swift" \
     "$src/Views/KeybindsView.swift" \
+    "$src/Views/BrowseView.swift" \
+    "$src/Views/GameBananaView.swift" \
+    "$src/Views/ScriptsView.swift" \
+    "$src/Views/SavesView.swift" \
+    "$src/Core/ScriptPackages.swift" \
+    "$src/Views/OnlineView.swift" \
+    "$src/Core/RichPresence.swift" \
+    "$src/Views/RPCView.swift" \
     "$src/App/App.swift" \
     -o "$work/LeonidaModLoader"
+# The Lua interpreter that runs the Discord presence script.
+clang -target arm64-apple-macosx15.0 -O2 -DLUA_USE_MACOSX ThirdParty/lua/*.c -o "$work/lua"
 # Create the app only after compiling, so a failed build leaves no broken app.
 mkdir -p "$bundle/MacOS" "$bundle/Resources"
 cp Resources/Info.plist "$bundle/"
 cp Resources/AppIcon.icns "$bundle/Resources/"
+cp -R Resources/save-files "$bundle/Resources/"
+cp -R Resources/vise-lib "$bundle/Resources/"
+cp -R Resources/vise-runtime "$bundle/Resources/"
+cp -R Resources/dependencies "$bundle/Resources/"
+cp -R Resources/rpc "$bundle/Resources/"
+cp -R Resources/winmac-nui-patch "$bundle/Resources/"
+cp Resources/vise-previous.json "$bundle/Resources/"
+mv -f "$work/lua" "$bundle/Resources/rpc/lua"
 mv -f "$work/LeonidaModLoader" "$bundle/MacOS/"
 # Clear quarantine and other extended attributes from the app built here.
 xattr -cr "Leonida Mod Loader.app"

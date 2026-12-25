@@ -4,9 +4,11 @@ import UniformTypeIdentifiers
 
 enum SidebarSection: String, CaseIterable, Identifiable {
     case mods = "Mods"
+    case online = "Online"
+    case scripts = "Scripts"
+    case rpc = "RPC"
+    case saves = "Save Files"
     case supported = "Supported"
-    case sixmUI = "SixM UI"
-    case logs = "Logs"
     case settings = "Settings"
 
     var id: String { rawValue }
@@ -14,9 +16,11 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .mods: return "puzzlepiece.extension"
+        case .online: return "person.2"
+        case .scripts: return "scroll"
+        case .rpc: return "dot.radiowaves.left.and.right"
+        case .saves: return "externaldrive"
         case .supported: return "checkmark.seal"
-        case .sixmUI: return "macwindow"
-        case .logs: return "doc.text.magnifyingglass"
         case .settings: return "gearshape"
         }
     }
@@ -26,88 +30,73 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 struct LeonidaModLoaderApp: App {
     @StateObject private var store = ModStore()
     @StateObject private var sixmMonitor = SixMUIMonitor()
+    @StateObject private var rpc = RichPresence()
 
     var body: some Scene {
         WindowGroup("Leonida Mod Loader") {
-            RootView(store: store, sixmMonitor: sixmMonitor)
+            RootView(store: store, sixmMonitor: sixmMonitor, rpc: rpc)
+                .task { Task { await rpc.run(store) } }
                 .frame(minWidth: 900, minHeight: 620)
-                .onAppear {
-                    if !UserDefaults.standard.bool(forKey: "lowMemory") {
-                        sixmMonitor.start(modsDir: store.modsDir)
-                    }
-                }
-                .onChange(of: store.gameDirPath) { _, _ in
-                    sixmMonitor.updateModsDir(store.modsDir)
-                }
         }
         .windowResizability(.contentMinSize)
+        .commands {
+            CommandMenu("Mods") { QuickActions(store: store) }
+        }
 
-        Window("SixM Live UI", id: "sixm-ui") {
-            VStack(spacing: 0) {
-                SixMWarning()
-                SixMUIView(monitor: sixmMonitor)
-            }
-            .frame(minWidth: 740, minHeight: 500)
+        MenuBarExtra("Leonida Mod Loader", systemImage: "puzzlepiece.extension.fill") {
+            QuickActions(store: store)
+            Divider()
+            Button("Quit") { NSApp.terminate(nil) }
         }
-        .windowResizability(.contentMinSize)
     }
 }
 
 struct RootView: View {
     @ObservedObject var store: ModStore
     @ObservedObject var sixmMonitor: SixMUIMonitor
+    let rpc: RichPresence
+    @ObservedObject private var themeManager = ThemeManager.shared
     @Environment(\.openWindow) private var openWindow
     @State private var selection: SidebarSection = .mods
+    @AppStorage("playSeconds") private var playSeconds = 0
+    @State private var windowDrop = false
     @AppStorage("appearance") private var appearance: String = "dark"
     @State private var showSetupWizard: Bool = !UserDefaults.standard.bool(forKey: "hasCompletedSetup")
 
-    var body: some View {
-        NavigationSplitView {
-            sidebar
-                .navigationSplitViewColumnWidth(min: 205, ideal: 220, max: 250)
-        } detail: {
-            VStack(spacing: 0) {
-                Group {
-                    switch selection {
-                    case .mods:
-                        ModsPageView(store: store, sixmMonitor: sixmMonitor)
-                    case .supported:
-                        SupportedModsView(store: store)
-                    case .sixmUI:
-                        VStack(spacing: 0) {
-                            SixMWarning()
-                            SixMUIView(monitor: sixmMonitor, onPopOut: {
-                                openWindow(id: "sixm-ui")
-                            })
-                        }
-                    case .logs:
-                        LogsPageView(monitor: sixmMonitor)
-                    case .settings:
-                        SettingsView(store: store, showSetupWizard: $showSetupWizard)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .id(selection)
-                .transition(.opacity)
-                .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.18), value: selection)
+    private var activeTheme: AppTheme { themeManager.current }
 
-                statusBar
+    var body: some View {
+        ZStack {
+            windowBackdrop
+
+            HStack(spacing: 12) {
+                if themeManager.isRightRail {
+                    mainCanvas
+                    sideRail
+                } else {
+                    sideRail
+                    mainCanvas
+                }
+            }
+            .adaptiveGlassGroup(isGlass: activeTheme.isGlass, spacing: 14)
+            .padding(12)
+            .animation(noAnimations ? nil : Theme.navSpring, value: themeManager.railSide)
+        }
+        .containerBackground(activeTheme.isGlass ? Color.clear : Color(nsColor: .windowBackgroundColor), for: .window)
+        .onDrop(of: [.fileURL], isTargeted: $windowDrop) { store.acceptDrop($0) }
+        .overlay {
+            if windowDrop {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(activeTheme.brandGradient, lineWidth: 3)
+                    .padding(10)
+                    .allowsHitTesting(false)
             }
         }
         .transaction { t in
             if noAnimations { t.animation = nil; t.disablesAnimations = true }
         }
         .symbolEffectsRemoved(noAnimations)
-        .onChange(of: lowMemory) { _, low in
-            if low {
-                sixmMonitor.stop()
-                sixmMonitor.panelImage = nil
-                sixmMonitor.logLines = []
-                sixmMonitor.isFresh = false
-            } else {
-                sixmMonitor.start(modsDir: store.modsDir)
-            }
-        }
+        .tint(activeTheme.accent)
         .task {
             guard autoLaunch, !Self.didAutoLaunch, !showSetupWizard, !store.gameExePath.isEmpty else { return }
             Self.didAutoLaunch = true
@@ -122,6 +111,17 @@ struct RootView: View {
                 showSetupWizard = false
             }
         }
+        .onChange(of: store.pendingReport?.id) {
+            guard let report = store.pendingReport, autoInstallFiles.remove(report.sourceURL) != nil,
+                  report.verdict == .compatible, report.safety == .clean else { return }
+            store.installPending()
+            if store.pendingReport == nil { ZipRecord.save(report) }
+        }
+        .overlayPreferenceValue(UpdateAnchor.self) { target in
+            if store.updateVersion != nil {
+                UpdateOverlay(store: store, target: target, animated: !noAnimations)
+            }
+        }
         .sheet(item: $store.pendingReport) { report in
             AnalysisSheet(
                 report: report,
@@ -133,207 +133,374 @@ struct RootView: View {
                     if store.pendingReport == nil { ZipRecord.save(report) }
                 }
             )
+            .overlay {
+                if let names = store.bundledConflict {
+                    BundledDependencyDialog(names: names, cancel: { store.bundledConflict = nil }) {
+                        store.installPending(replacingBundled: true)
+                        if store.pendingReport == nil { ZipRecord.save(report) }
+                    }
+                    .transition(noAnimations ? .identity : .opacity.combined(with: .scale(scale: 0.98)))
+                }
+            }
+            .animation(noAnimations ? nil : .easeOut(duration: 0.2), value: store.bundledConflict)
+            .onDisappear { store.bundledConflict = nil }
         }
     }
 
     @AppStorage("noAnimations") private var noAnimations = false
     @AppStorage("lowMemory") private var lowMemory = false
-    @AppStorage("onLaunch") private var onLaunch = "stay"
     @AppStorage("autoLaunch") private var autoLaunch = false
     private static var didAutoLaunch = false
 
     private func launch() {
-        store.launchGameWithMods()
-        // isLaunching stays true only while the game process is running.
-        guard store.isLaunching else { return }
-        if onLaunch == "hide" { NSApp.hide(nil) }
-        if onLaunch == "quit" {
-            Task {
-                try? await Task.sleep(for: .seconds(15))
-                // Stay open if the launch failed early, so the error can be read.
-                if store.isLaunching { NSApp.terminate(nil) }
-            }
-        }
+        store.launchUsingSettings()
     }
 
     @Namespace private var navHighlight
 
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 14) {
+    @ViewBuilder
+    private var windowBackdrop: some View {
+        if activeTheme.isGlass {
+            ClearWindowBackdrop()
+                .ignoresSafeArea()
+        } else {
+            ZStack {
+                Color(nsColor: .windowBackgroundColor)
+                RadialGradient(
+                    colors: [activeTheme.accent.opacity(0.09), .clear],
+                    center: themeManager.isRightRail ? .topTrailing : .topLeading,
+                    startRadius: 20,
+                    endRadius: 520
+                )
+                RadialGradient(
+                    colors: [activeTheme.accentSecondary.opacity(0.06), .clear],
+                    center: themeManager.isRightRail ? .bottomLeading : .bottomTrailing,
+                    startRadius: 20,
+                    endRadius: 500
+                )
+            }
+            .ignoresSafeArea()
+        }
+    }
+
+    /// Detached floating vertical glass rail positioned on the left or right edge.
+    private var sideRail: some View {
+        VStack(alignment: .leading, spacing: 9) {
             // Brand header
             HStack(spacing: 10) {
-                SunsetMark(live: sixmMonitor.isFresh)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Leonida Mod Loader")
-                        .font(.headline)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Text("Supports WinMac only")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                SunsetMark(live: store.gameRunning)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Leonida")
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(sixmMonitor.isFresh ? Color.green : Color.secondary.opacity(0.5))
-                            .frame(width: 7, height: 7)
-                        Text(sixmMonitor.isFresh ? "Game Live" : "Offline")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(sixmMonitor.isFresh ? .green : .secondary)
+                            .fill(store.gameRunning ? activeTheme.accent : Color.secondary.opacity(0.45))
+                            .frame(width: 6, height: 6)
+                        Text(store.gameRunning ? "Game Live" : "Ready")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(store.gameRunning ? activeTheme.accent : .secondary)
                     }
                 }
-                Spacer()
+                Spacer(minLength: 0)
+                Button {
+                    withAnimation(noAnimations ? nil : Theme.navSpring) {
+                        themeManager.railSide = themeManager.isRightRail ? "left" : "right"
+                    }
+                } label: {
+                    Image(systemName: themeManager.isRightRail ? "sidebar.left" : "sidebar.right")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(Color.primary.opacity(activeTheme.isGlass ? 0.10 : 0.06)))
+                }
+                .buttonStyle(.plain)
+                .help(themeManager.isRightRail ? "Move rail to left" : "Move rail to right")
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 14)
+            .padding(.horizontal, 4)
+            .padding(.top, 4)
 
-            // Navigation items
-            VStack(spacing: 4) {
+            // Vertical navigation pills
+            VStack(spacing: 3) {
                 ForEach(SidebarSection.allCases) { item in
+                    let active = selection == item
                     Button {
-                        selection = item
+                        withAnimation(noAnimations ? nil : Theme.navSpring) {
+                            selection = item
+                        }
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: item.icon)
-                                .frame(width: 18)
+                                .font(.system(size: 13, weight: active ? .semibold : .medium))
+                                .frame(width: 20)
                             Text(item.rawValue)
-                                .font(.body.weight(selection == item ? .semibold : .regular))
-                            Spacer()
-                            sidebarBadge(for: item)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background {
-                            if selection == item {
-                                RoundedRectangle(cornerRadius: 8)
-                                    .fill(Color.accentColor.opacity(0.16))
-                                    .matchedGeometryEffect(id: "nav", in: navHighlight)
+                                .font(.system(size: 13, weight: active ? .semibold : .medium))
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                            if item == .mods && !store.installedMods.isEmpty {
+                                Text("\(store.installedMods.count)")
+                                    .font(.system(size: 10.5, weight: .bold).monospacedDigit())
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(
+                                        Capsule().fill(
+                                            active
+                                                ? activeTheme.foregroundOnAccent.opacity(0.22)
+                                                : Color.primary.opacity(0.08)
+                                        )
+                                    )
                             }
                         }
-                        .foregroundStyle(selection == item ? Color.accentColor : Color.primary)
-                        .contentShape(Rectangle())
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6.5)
+                        .background {
+                            if active {
+                                Color.clear
+                                    .adaptiveGlassPill(isGlass: activeTheme.isGlass, tint: activeTheme.accent, cornerRadius: 11, interactive: true)
+                                    .shadow(color: activeTheme.accent.opacity(activeTheme.isGlass ? 0.16 : 0.24), radius: 6, y: 2)
+                                    .matchedGeometryEffect(id: "rail-pill", in: navHighlight)
+                            }
+                        }
+                        .foregroundStyle(active ? activeTheme.foregroundOnAccent : Color.primary.opacity(0.84))
+                        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                    .keyboardShortcut(shortcut(for: item))
+                    .help(Text("\(item.rawValue) (⌘\(String(shortcut(for: item).key.character)))"))
                 }
             }
-            .padding(.horizontal, 8)
-            .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .snappy(duration: 0.22), value: selection)
 
-            Spacer()
+            Spacer(minLength: 4)
 
-            Divider()
-                .padding(.horizontal, 10)
-
-            // Game target & Launch
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Game Folder")
-                        .font(.caption2.weight(.semibold))
+            // Quick theme swatch picker
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(activeTheme.name)
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.secondary)
-                    Text(store.gameDirPath.isEmpty ? "Not selected" : URL(fileURLWithPath: store.gameDirPath).lastPathComponent)
-                        .font(.caption.weight(.medium))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(store.gameDirPath)
+                    Spacer()
+                    if activeTheme.isGlass {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 9))
+                            .foregroundStyle(activeTheme.accent)
+                    }
                 }
-
                 HStack(spacing: 6) {
-                    Button("Choose…") {
-                        store.chooseGameFolderOrExe()
+                    ForEach(AppTheme.allCases) { theme in
+                        let selected = themeManager.current == theme
+                        Button {
+                            withAnimation(noAnimations ? nil : .easeInOut(duration: 0.24)) {
+                                themeManager.current = theme
+                            }
+                        } label: {
+                            Circle()
+                                .fill(
+                                    LinearGradient(
+                                        colors: theme.swatchColors,
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .frame(width: 17, height: 17)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(Color.white.opacity(selected ? 0.95 : 0.28), lineWidth: selected ? 2 : 0.75)
+                                )
+                                .scaleEffect(selected ? 1.15 : 1.0)
+                                .shadow(color: selected ? theme.accent.opacity(0.55) : .clear, radius: 4)
+                        }
+                        .buttonStyle(.plain)
+                        .help(theme.name)
                     }
-                    .controlSize(.small)
-                    Button {
-                        showSetupWizard = true
-                    } label: {
-                        Image(systemName: "wand.and.stars")
-                    }
-                    .controlSize(.small)
-                    .help("Re-run first-time Setup Wizard")
-                    Button {
-                        store.openModsFolder()
-                    } label: {
-                        Image(systemName: "folder")
-                    }
-                    .controlSize(.small)
-                    .disabled(store.modsDir == nil)
-                    .help("Open mods folder")
                 }
+            }
+            .padding(9)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(activeTheme.isGlass ? 0.07 : 0.04))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Theme.border, lineWidth: 0.75)
+                    )
+            )
+
+            // Game folder + status
+            Button {
+                store.chooseGameFolderOrExe()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "gamecontroller.fill")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(activeTheme.accent)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(store.gameDirPath.isEmpty ? "Select game…" : URL(fileURLWithPath: store.gameDirPath).lastPathComponent)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text(playSeconds >= 60 ? "\(playSeconds / 3600)h \(playSeconds % 3600 / 60)m played" : store.statusMessage)
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(activeTheme.isGlass ? 0.08 : 0.045))
+                )
+            }
+            .buttonStyle(.plain)
+            .help(store.gameDirPath.isEmpty ? "Choose your game folder" : store.gameDirPath)
+
+            // Primary Launch CTA
+            Button {
+                launch()
+            } label: {
+                HStack(spacing: 7) {
+                    if store.isLaunching {
+                        ProgressView().controlSize(.mini).tint(activeTheme.foregroundOnAccent)
+                    } else {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 12, weight: .bold))
+                    }
+                    Text(store.isLaunching ? "Launching…" : "Play")
+                        .font(.system(size: 13.5, weight: .bold))
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SunsetButtonStyle())
+            .disabled(store.isLaunching || store.gameExePath.isEmpty)
+            .keyboardShortcut(.return, modifiers: .command)
+            .help("Launch Game (⌘Return)")
+
+            // Bottom utility row
+            HStack(spacing: 6) {
+                Button {
+                    showSetupWizard = true
+                } label: {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(Color.primary.opacity(0.06)))
+                }
+                .buttonStyle(.plain)
+                .help("Setup Wizard & WinMac Patches")
 
                 Button {
-                    launch()
+                    store.openModsFolder()
                 } label: {
-                    HStack {
-                        if store.isLaunching {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "play.fill")
-                        }
-                        Text(store.isLaunching ? "Launching…" : "Launch Game")
-                            .fontWeight(.semibold)
-                    }
-                    .frame(maxWidth: .infinity)
+                    Image(systemName: "folder")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(Color.primary.opacity(0.06)))
                 }
-                .buttonStyle(SunsetButtonStyle())
-                .disabled(store.isLaunching || store.gameExePath.isEmpty)
-                .keyboardShortcut(.return, modifiers: .command)
-                .help("Launch Game (⌘Return)")
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 14)
-        }
-        .background(Color(nsColor: .windowBackgroundColor))
-    }
+                .buttonStyle(.plain)
+                .disabled(store.modsDir == nil)
+                .help("Open Mods Folder")
 
-    @ViewBuilder
-    private func sidebarBadge(for item: SidebarSection) -> some View {
-        switch item {
-        case .mods:
-            if !store.installedMods.isEmpty {
-                Text("\(store.installedMods.count)")
-                    .font(.caption2.monospacedDigit())
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(Capsule().fill(Color.secondary.opacity(0.18)))
-            }
-        case .sixmUI:
-            Text("Unstable")
-                .font(.caption2)
-                .foregroundStyle(.orange)
-            if sixmMonitor.isFresh && (sixmMonitor.status?.visible == true) {
-                Circle()
-                    .fill(Color.green)
-                    .frame(width: 7, height: 7)
-            }
-        default:
-            EmptyView()
-        }
-    }
+                Menu {
+                    ForEach(store.profiles.keys.sorted(), id: \.self) { name in
+                        Button((store.isActiveProfile(name) ? "✓ " : "") + "Use “\(name)”") { store.applyProfile(name) }
+                    }
+                    Button("Save Current Setup…") { store.saveProfile() }
+                    Menu("Delete Profile") {
+                        ForEach(store.profiles.keys.sorted(), id: \.self) { name in
+                            Button(name) { store.deleteProfile(name) }
+                        }
+                    }
+                    .disabled(store.profiles.isEmpty)
+                    Divider()
+                    Button("Back Up Mods Folder") { store.backupMods() }
+                    FinderMenu(store: store)
+                } label: {
+                    Image(systemName: "square.stack.3d.down.right")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(Color.primary.opacity(0.06)))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(store.gameRunning || store.isLaunching)
+                .help("Profiles & Backups")
 
-    private var statusBar: some View {
-        HStack(spacing: 10) {
-            Text(activeStatusText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer()
-            if sixmMonitor.isFresh, let host = sixmMonitor.serverHost {
-                Text(host)
-                    .font(.caption2.monospaced())
+                if let undo = store.undoAction {
+                    Button {
+                        store.undoLast()
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(Color.primary.opacity(0.06)))
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut("z", modifiers: [.command, .option])
+                    .help("Undo \(undo.label) (⌥⌘Z)")
+                    .disabled(store.gameRunning || store.isLaunching || store.finder != nil)
+                }
+
+                if store.updateVersion != nil {
+                    Button { store.downloadUpdate() } label: {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(activeTheme.accent)
+                            .frame(width: 26, height: 26)
+                    }
+                    .buttonStyle(.plain)
+                    .help(store.updateStatus)
+                    .anchorPreference(key: UpdateAnchor.self, value: .bounds) { $0 }
+                    .opacity(store.showUpdatePopup ? 0 : 1)
+                }
+
+                Spacer(minLength: 0)
+
+                Text("v\(store.appVersion)")
+                    .font(.system(size: 10, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
+            .padding(.horizontal, 2)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .overlay(alignment: .top) { Divider() }
+        .padding(12)
+        .frame(width: 214)
+        .frame(maxHeight: .infinity)
+        .adaptiveGlassPanel(isGlass: activeTheme.isGlass, cornerRadius: 20)
     }
 
-    private var activeStatusText: String {
-        switch selection {
-        case .sixmUI, .logs:
-            return sixmMonitor.lastActionMessage.isEmpty ? store.statusMessage : sixmMonitor.lastActionMessage
-        case .mods, .supported, .settings:
-            return store.statusMessage
+    private var mainCanvas: some View {
+        Group {
+            switch selection {
+            case .mods:
+                ModsPageView(store: store, sixmMonitor: sixmMonitor)
+            case .online:
+                OnlineView(store: store)
+            case .supported:
+                SupportedModsView(store: store)
+            case .saves:
+                SavesView()
+            case .rpc:
+                RPCView(store: store, rpc: rpc)
+            case .scripts:
+                ScriptsView(store: store)
+            case .settings:
+                SettingsView(store: store, showSetupWizard: $showSetupWizard)
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .adaptiveGlassPanel(isGlass: activeTheme.isGlass, cornerRadius: 20)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .id(selection)
+        .transition(.asymmetric(
+            insertion: .opacity.combined(with: .scale(scale: 0.992, anchor: .center)).combined(with: .offset(x: themeManager.isRightRail ? -8 : 8)),
+            removal: .opacity
+        ))
+        .animation(noAnimations ? nil : Theme.pageTransition, value: selection)
+    }
+
+    private func shortcut(for item: SidebarSection) -> KeyboardShortcut {
+        let number = (SidebarSection.allCases.firstIndex(of: item) ?? 0) + 1
+        return KeyboardShortcut(KeyEquivalent(Character("\(number % 10)")))
     }
 }
 
@@ -343,7 +510,8 @@ struct ModsPageView: View {
     @State private var isDropTargeted = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var searchText = ""
-    @State private var show = "all"
+    @AppStorage("modFilter") private var show = "all"
+    @FocusState private var searchFocused: Bool
 
     private var filteredMods: [InstalledMod] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -385,7 +553,7 @@ struct ModsPageView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Installed Mods")
-                        .font(.title.weight(.bold))
+                        .font(.title2.weight(.bold))
                     Text("\(store.installedMods.filter(\.enabled).count) enabled of \(store.installedMods.count) total")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -421,6 +589,7 @@ struct ModsPageView: View {
                 .controlSize(.small)
             }
 
+            if store.installedMods.isEmpty || store.isAnalyzing {
             // Compact dropzone
             HStack(spacing: 12) {
                 if store.isAnalyzing {
@@ -430,7 +599,7 @@ struct ModsPageView: View {
                 } else {
                     Image(systemName: "square.and.arrow.down.on.square")
                         .font(.system(size: 20))
-                        .foregroundStyle(isDropTargeted ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(isDropTargeted ? Theme.accent : Color.secondary)
                         .symbolEffect(.bounce, value: isDropTargeted)
                         .scaleEffect(isDropTargeted && !reduceMotion ? 1.25 : 1)
                     VStack(alignment: .leading, spacing: 1) {
@@ -439,7 +608,6 @@ struct ModsPageView: View {
                         Text("Scanned for x64 compatibility, host bridges, and safety before installing.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        VirusTotalNote()
                     }
                 }
                 Spacer()
@@ -448,27 +616,18 @@ struct ModsPageView: View {
             .padding(.vertical, 12)
             .background(
                 RoundedRectangle(cornerRadius: 10)
-                    .fill(isDropTargeted ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor))
+                    .fill(isDropTargeted ? Theme.accent.opacity(0.12) : Theme.cardFill)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10)
                     .strokeBorder(
-                        isDropTargeted ? Color.accentColor : Color.secondary.opacity(0.3),
+                        isDropTargeted ? Theme.accent : Color.secondary.opacity(0.3),
                         style: StrokeStyle(lineWidth: 1, dash: [5, 4])
                     )
             )
             .scaleEffect(isDropTargeted && !reduceMotion ? 1.012 : 1)
             .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.65), value: isDropTargeted)
-            .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-                guard let provider = providers.first else { return false }
-                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                    guard let data = item as? Data,
-                          let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
-                    Task { @MainActor in
-                        store.inspect(url: url)
-                    }
-                }
-                return true
+            .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { store.acceptDrop($0) }
             }
 
             // Conflict warning: ViceHook (single-player) vs SixM (multiplayer)
@@ -485,11 +644,11 @@ struct ModsPageView: View {
                     }
                     Spacer()
                     Button("Use VINCO Only") {
-                        store.switchToSinglePlayerVINCO()
+                        store.undoable("switching to VINCO") { store.switchToSinglePlayerVINCO() }
                     }
                     .controlSize(.small)
                     Button("Use SixM Only") {
-                        store.switchToMultiplayerSixM()
+                        store.undoable("switching to SixM") { store.switchToMultiplayerSixM() }
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -499,15 +658,20 @@ struct ModsPageView: View {
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.orange.opacity(0.35), lineWidth: 1))
             }
 
-            Text("In game, press \(keyName(store.keybinds.modsHudKey)) to see your loaded mods.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-
             // Search & bulk toggles
             HStack(spacing: 8) {
                 TextField("Filter mods…", text: $searchText)
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.small)
+                    .focused($searchFocused)
+                    .onExitCommand { searchText = "" }
+                    .help("⌘F to search, Esc to clear")
+                    .background {
+                        Button("Search") { searchFocused = true }
+                            .keyboardShortcut("f")
+                            .opacity(0)
+                            .accessibilityHidden(true)
+                    }
                 Picker("Show", selection: $show) {
                     Text("All").tag("all")
                     Text("On").tag("on")
@@ -517,10 +681,10 @@ struct ModsPageView: View {
                 .labelsHidden()
                 .fixedSize()
                 .controlSize(.small)
-                Button("Enable All") { store.setAllModsEnabled(true) }
+                Button("Enable All") { store.undoable("Enable All") { store.setAllModsEnabled(true) } }
                     .controlSize(.small)
                     .disabled(store.installedMods.isEmpty)
-                Button("Disable All") { store.setAllModsEnabled(false) }
+                Button("Disable All") { store.undoable("Disable All") { store.setAllModsEnabled(false) } }
                     .controlSize(.small)
                     .disabled(store.installedMods.isEmpty)
             }
@@ -540,36 +704,53 @@ struct ModsPageView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 8) {
+                    LazyVStack(spacing: 0) {
                         ForEach(groups) { group in
-                            ModGroupRow(store: store, group: group)
-                                .modifier(HoverRow())
+                            VStack(spacing: 0) {
+                                ModGroupRow(store: store, group: group)
+                                    .modifier(HoverRow())
+                                Divider().padding(.leading, 56)
+                            }
                                 .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                         }
                     }
                     .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: store.installedMods)
                 }
+                .background(Theme.cardFill)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+            }
+
+            HStack(alignment: .firstTextBaseline) {
+                Text("In game, press \(keyName(store.keybinds.modsHudKey)) to see your loaded mods.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                VirusTotalNote()
             }
         }
-        .padding(16)
+        .padding(24)
     }
 
     private func openModPicker() {
         let panel = NSOpenPanel()
-        panel.title = "Select a mod ZIP, DLL, or ASI"
+        panel.title = "Select a mod folder, ZIP, DLL, or ASI"
         panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
         if let asi = UTType(filenameExtension: "asi"), let dll = UTType(filenameExtension: "dll") {
             panel.allowedContentTypes = [.zip, dll, asi]
         } else {
             panel.allowedContentTypes = [.zip]
         }
-        if panel.runModal() == .OK, let url = panel.url {
-            store.inspect(url: url)
+        if panel.runModal() == .OK {
+            for url in panel.urls {
+                store.queueInspect(url: url, provides: [])
+            }
         }
     }
 }
@@ -680,7 +861,7 @@ private struct ModGroupRow: View {
             presenting: pendingRemoval) { mod in
             Button("Remove \(mod.fileName)", role: .destructive) { store.removeMod(mod) }
         } message: { _ in
-            Text("The file is deleted from your mods folder.")
+            Text("The file moves to the Trash. You can undo this from the status bar.")
         }
     }
 
@@ -691,13 +872,6 @@ private struct ModGroupRow: View {
     private var header: some View {
         let first = group.mods[0]
         return HStack(spacing: 12) {
-            Toggle("", isOn: Binding(
-                get: { group.mods.allSatisfy(\.enabled) },
-                set: { on in
-                    for mod in group.mods where mod.enabled != on { store.toggleMod(mod) }
-                }))
-                .toggleStyle(.switch)
-                .labelsHidden()
             ModIcon(mod: first)
             VStack(alignment: .leading, spacing: 2) {
                 Text(group.title).font(.body.weight(.medium))
@@ -717,6 +891,14 @@ private struct ModGroupRow: View {
             }
             .buttonStyle(.borderless)
             .help(expanded ? "Hide files" : "Show files")
+            Toggle("", isOn: Binding(
+                get: { group.mods.allSatisfy(\.enabled) },
+                set: { on in
+                    for mod in group.mods where mod.enabled != on { store.toggleMod(mod) }
+                }))
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .controlSize(.small)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
@@ -724,9 +906,6 @@ private struct ModGroupRow: View {
 
     private func row(_ mod: InstalledMod, title: String, detail: String, showKeys: Bool) -> some View {
         HStack(spacing: 12) {
-            Toggle("", isOn: Binding(get: { mod.enabled }, set: { _ in store.toggleMod(mod) }))
-                .toggleStyle(.switch)
-                .labelsHidden()
             ModIcon(mod: mod)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -744,7 +923,12 @@ private struct ModGroupRow: View {
                 Image(systemName: "trash")
             }
             .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
             .help("Remove \(title)")
+            Toggle("", isOn: Binding(get: { mod.enabled }, set: { _ in store.toggleMod(mod) }))
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .controlSize(.small)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
@@ -753,6 +937,8 @@ private struct ModGroupRow: View {
             Button("Show in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([mod.url])
             }
+            Button("Use Only This Mod") { store.useOnly(mod) }
+                .disabled(store.gameRunning)
             Button("Copy File Name") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(mod.fileName, forType: .string)
@@ -764,16 +950,88 @@ private struct ModGroupRow: View {
 private struct SettingsView: View {
     @ObservedObject var store: ModStore
     @Binding var showSetupWizard: Bool
+    @ObservedObject private var themeManager = ThemeManager.shared
     @AppStorage("appearance") private var appearance = "dark"
     @AppStorage("noAnimations") private var noAnimations = false
     @AppStorage("lowMemory") private var lowMemory = false
     @AppStorage("onLaunch") private var onLaunch = "stay"
     @AppStorage("autoLaunch") private var autoLaunch = false
     @AppStorage("confirmRemove") private var confirmRemove = true
+    @State private var showLogs = false
 
     var body: some View {
         Form {
-            Section("Look") {
+            Section("Theme & Layout") {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 165), spacing: 10)], spacing: 10) {
+                    ForEach(AppTheme.allCases) { theme in
+                        let selected = themeManager.current == theme
+                        Button {
+                            withAnimation(noAnimations ? nil : .easeInOut(duration: 0.24)) {
+                                themeManager.current = theme
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(
+                                            LinearGradient(
+                                                colors: theme.swatchColors,
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            )
+                                        )
+                                        .frame(width: 30, height: 30)
+                                    if theme.isGlass {
+                                        Image(systemName: "sparkles")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                    }
+                                }
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(theme.name)
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Text(theme.subtitle)
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                                if selected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(theme.accent)
+                                        .font(.system(size: 14))
+                                }
+                            }
+                            .padding(8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(selected ? theme.accent.opacity(0.14) : Color.primary.opacity(0.04))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .strokeBorder(selected ? theme.accent.opacity(0.75) : Theme.border, lineWidth: selected ? 1.5 : 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 4)
+
+                Picker("Tab rail position", selection: Binding(
+                    get: { themeManager.railSide },
+                    set: { side in
+                        withAnimation(noAnimations ? nil : Theme.navSpring) {
+                            themeManager.railSide = side
+                        }
+                    }
+                )) {
+                    Text("Left").tag("left")
+                    Text("Right").tag("right")
+                }
+                .pickerStyle(.segmented)
+
                 Picker("Appearance", selection: $appearance) {
                     Text("System").tag("system")
                     Text("Light").tag("light")
@@ -782,17 +1040,13 @@ private struct SettingsView: View {
                 Toggle("Disable animations", isOn: $noAnimations)
             }
             Section("Performance") {
-                Toggle(isOn: $lowMemory) {
-                    Text("Low resource mode")
-                    Text("Stops live SixM updates. The SixM UI, logs and Game Live light pause.")
-                }
                 Picker("When the game starts", selection: $onLaunch) {
                     Text("Keep the loader open").tag("stay")
                     Text("Hide the loader").tag("hide")
                     Text("Quit the loader").tag("quit")
                 }
                 if onLaunch == "quit" {
-                    Text("Quits after 15 seconds if the game is still running.")
+                    Text("Hides while you play, then quits once the game closes normally.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -801,26 +1055,99 @@ private struct SettingsView: View {
                 Toggle("Launch the game when the loader opens", isOn: $autoLaunch)
                 Toggle("Ask before removing a mod", isOn: $confirmRemove)
             }
+            Section("Updates") {
+                Text(store.updateStatus).foregroundStyle(.secondary)
+                Button("Check for updates") { store.checkForUpdates() }
+                if store.updateVersion != nil {
+                    Button("Download update") { store.downloadUpdate() }
+                }
+            }
             Section("Tools") {
+                Button("Choose WinMac folder…") { store.chooseWinMacFolder() }
                 Button("Run setup wizard") { showSetupWizard = true }
                 Button("Open mods folder") { store.openModsFolder() }
                     .disabled(store.modsDir == nil)
+                Button("Choose launch script…") { store.chooseLauncherScript() }
+                Text(store.launcherURL?.path ?? "repro-native.sh not found")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button("Show mod status (⌃⌥M)") { ModHUD.shared.toggle() }
+                Button("Copy diagnostics report") { store.copyDiagnostics() }
                 Button("Show last launch log") {
-                    if let root = store.repoRoot {
+                    if let root = store.launchRoot {
                         NSWorkspace.shared.open(root.appendingPathComponent("bench-logs/mod-loader-last.log"))
                     }
                 }
-                .disabled(store.repoRoot == nil)
+                .disabled(store.launchRoot == nil)
+            }
+            Section("Logs") {
+                Button("View launch logs…") { showLogs = true }
+                Button("Show last launch log in Finder") {
+                    if let root = store.launchRoot {
+                        let logURL = root.appendingPathComponent("bench-logs/mod-loader-last.log")
+                        NSWorkspace.shared.activateFileViewerSelecting([logURL])
+                    }
+                }
+                .disabled(store.launchRoot == nil)
+                Button("Copy diagnostics report") { store.copyDiagnostics() }
             }
             Section("About") {
-                LabeledContent("Leonida Mod Loader", value: "1.0.0")
+                LabeledContent("Leonida Mod Loader", value: store.appVersion)
                 Text("Supports WinMac only. Licensed under GPL-3.0-or-later.")
                 Link("WinMac on GitHub", destination: URL(string: "https://github.com/sahib453/WinMac")!)
-                Text("Shortcuts: ⌘O add a mod, ⌘R refresh, ⌘Return launch.")
+                Text("Shortcuts: ⌘O add a mod, ⌘R refresh, ⌘Return launch, ⌘F search mods, ⌘1–7 switch pages, ⌥⌘Z undo.")
                     .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(themeManager.current.isGlass ? .hidden : .automatic)
+        .sheet(isPresented: $showLogs) {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Launch Logs").font(.headline)
+                    Spacer()
+                    Button("Done") { showLogs = false }
+                        .keyboardShortcut(.cancelAction)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                Divider()
+                LogsPageView(store: store)
+            }
+            .frame(minWidth: 720, minHeight: 500)
+        }
+    }
+}
+
+private struct DisabledNotice: View {
+    let title: String
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Text(title).font(.title2.weight(.semibold))
+            Text("Disabled until a future update")
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color.orange.opacity(0.18)))
+                .foregroundStyle(.orange)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct SixMMovedView: View {
+    let openOnline: () -> Void
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text("SixM has been moved to the Online tab.")
+                .font(.title3.weight(.semibold))
+            Button("Open Online", action: openOnline)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -848,6 +1175,7 @@ struct VirusTotalNote: View {
 /// Generic icon chosen by mod type, coloured by file name so similar mods differ.
 struct ModIcon: View {
     let mod: InstalledMod
+    @ObservedObject private var themeManager = ThemeManager.shared
 
     private var symbol: String {
         switch mod.tag {
@@ -860,11 +1188,7 @@ struct ModIcon: View {
         }
     }
 
-    private var color: Color {
-        let palette: [Color] = [.blue, .purple, .pink, .orange, .teal, .indigo, .green]
-        let sum = mod.id.unicodeScalars.reduce(0) { $0 + Int($1.value) }
-        return palette[sum % palette.count]
-    }
+    private var color: Color { mod.enabled ? themeManager.current.accent : .secondary }
 
     var body: some View {
         Image(systemName: symbol)
@@ -873,72 +1197,10 @@ struct ModIcon: View {
             .symbolEffect(.bounce, value: mod.enabled)
             .frame(width: 30, height: 30)
             .background(RoundedRectangle(cornerRadius: 7).fill(color.opacity(0.14)))
-            .opacity(mod.enabled ? 1 : 0.45)
             .accessibilityHidden(true)
     }
 }
 
-struct LogsPageView: View {
-    @ObservedObject var monitor: SixMUIMonitor
-    @State private var filterText = ""
-
-    private var filteredLines: [String] {
-        let q = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return monitor.logLines }
-        return monitor.logLines.filter { $0.localizedCaseInsensitiveContains(q) }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("SixM Host Log")
-                        .font(.title2.weight(.semibold))
-                    Text("Showing latest \(filteredLines.count) line(s) (tailed efficiently).")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                TextField("Filter logs…", text: $filterText)
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.small)
-                    .frame(width: 190)
-                Button("Copy") { monitor.copyLogs() }
-                    .controlSize(.small)
-                Button("Open File") { monitor.openLogFile() }
-                    .controlSize(.small)
-                Button {
-                    monitor.refreshAll()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .controlSize(.small)
-            }
-
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(filteredLines.enumerated()), id: \.offset) { _, line in
-                        Text(line)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(colorForLogLine(line))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .padding(10)
-            }
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .textBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
-        }
-        .padding(16)
-    }
-
-    private func colorForLogLine(_ line: String) -> Color {
-        if line.contains(" ERROR ") { return .red }
-        if line.contains(" WARN ") { return .orange }
-        return .secondary
-    }
-}
 
 struct AnalysisSheet: View {
     let report: ModAnalysisReport
@@ -1044,7 +1306,7 @@ struct AnalysisSheet: View {
                 }
                 Button(report.verdict == .incompatible ? "Add Anyway" : "Add to Mods", action: onInstall)
                     .buttonStyle(.borderedProminent)
-                    .tint(report.verdict == .incompatible ? .red : .accentColor)
+                    .tint(report.verdict == .incompatible ? .red : Theme.accent)
                     .disabled(!hasGameDir || report.installableFiles.isEmpty)
                     .keyboardShortcut(.defaultAction)
             }
@@ -1094,38 +1356,30 @@ private struct HoverRow: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(hovering ? Color.orange.opacity(0.55) : Color.primary.opacity(0.07), lineWidth: 1))
+            .background(Color.primary.opacity(hovering ? 0.045 : 0))
             .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }
 
-private let sunset = LinearGradient(
-    colors: [Color(red: 0.91, green: 0.43, blue: 0.24), Color(red: 0.82, green: 0.22, blue: 0.47)],
-    startPoint: .topLeading, endPoint: .bottomTrailing)
-
-/// The banner's striped sun. It rises a little while the game is live.
+/// Compact geometric brand emblem with subtle active glow when the game is running.
 private struct SunsetMark: View {
     let live: Bool
+    @ObservedObject private var themeManager = ThemeManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let theme = themeManager.current
         ZStack {
-            Circle().fill(sunset)
-                .frame(width: 26, height: 26)
-                .offset(y: live ? -1 : 3)
-            VStack(spacing: 3) {
-                ForEach(0..<3, id: \.self) { _ in
-                    Rectangle().fill(Color(red: 0.08, green: 0.07, blue: 0.15)).frame(height: 1.5)
-                }
-            }
-            .offset(y: 9)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(theme.brandGradient)
+            Image(systemName: live ? "play.fill" : (theme.isGlass ? "sparkles" : "square.stack.3d.up.fill"))
+                .font(.system(size: 14.5, weight: .semibold))
+                .foregroundStyle(theme.foregroundOnAccent)
+                .scaleEffect(live && !reduceMotion ? 1.08 : 1.0)
         }
         .frame(width: 34, height: 34)
-        .background(Color(red: 0.08, green: 0.07, blue: 0.15))
-        .clipShape(RoundedRectangle(cornerRadius: 9))
-        .animation(reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.7), value: live)
+        .shadow(color: theme.accent.opacity(live ? 0.5 : 0.22), radius: live ? 9 : 4, y: 2)
+        .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.72), value: live)
         .accessibilityHidden(true)
     }
 }
@@ -1138,17 +1392,20 @@ private struct SunsetButtonStyle: ButtonStyle {
 
     private struct Face: View {
         let configuration: ButtonStyleConfiguration
+        @ObservedObject private var themeManager = ThemeManager.shared
         @State private var hovering = false
         @Environment(\.isEnabled) private var enabled
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
+            let theme = themeManager.current
             configuration.label
-                .foregroundStyle(.white)
+                .foregroundStyle(theme.foregroundOnAccent)
                 .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 9).fill(sunset))
-                .brightness(hovering && enabled ? 0.06 : 0)
-                .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.97 : (hovering && enabled ? 1.02 : 1)))
+                .adaptiveGlassPill(isGlass: theme.isGlass, tint: theme.accent, cornerRadius: 12, interactive: true)
+                .shadow(color: theme.accent.opacity(enabled ? (hovering ? 0.34 : 0.18) : 0), radius: hovering ? 8 : 4, y: 2)
+                .brightness(hovering && enabled ? 0.05 : 0)
+                .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.97 : (hovering && enabled ? 1.015 : 1)))
                 .opacity(enabled ? 1 : 0.45)
                 .onHover { hovering = $0 }
                 .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.7), value: hovering)
