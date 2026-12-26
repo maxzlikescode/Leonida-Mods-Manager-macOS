@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Idempotently installs the native WKWebView NUI bridge into a WinMac checkout."""
+"""Idempotently installs the native WKWebView NUI bridge into a WinMac checkout.
+
+RULE: Never bundle, download, or redistribute Apple's Game Porting Toolkit (GPTK /
+D3DMetal). Users always supply their own local copy from Apple Developer.
+"""
 import shutil
 import sys
 from pathlib import Path

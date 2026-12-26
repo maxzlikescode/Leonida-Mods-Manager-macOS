@@ -1,3 +1,7 @@
 target/
 *.app/
 .DS_Store
+# Never commit or distribute Apple Game Porting Toolkit / D3DMetal
+D3DMetal.framework/
+*Game_Porting_Toolkit*
+*game-porting-toolkit*

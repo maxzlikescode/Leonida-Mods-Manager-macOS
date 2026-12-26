@@ -1,6 +1,6 @@
 --!strict
 -- Homestead (In-Game Native UI via VISE UI kit)
--- Press F7 (or LB + D-Pad Down on controller) in free roam to open the Homestead menu.
+-- Press F12 (or LB + D-Pad Down on controller) in free roam to open the Homestead menu.
 -- Buy, sell, teleport to, and set waypoints for all 13 homes directly inside the game.
 -- No Homestead.exe or Windows launcher profile required.
 
@@ -169,7 +169,7 @@ local function build_main_menu(): any
         UI.notify("Homestead map blips refreshed.")
     end))
     return UI.menu("Homestead", rows, {
-        footer = "Press F7 (or LB + D-Pad Down) to open/close",
+        footer = "Press F12 (or LB + D-Pad Down) to open/close",
     })
 end
 
@@ -192,7 +192,7 @@ local function try_register_pause_row()
         pause_row_tried = true
         return
     end
-    local ok2, id = pcall(GameUI.pause.row, { text = "Homestead (F7)" })
+    local ok2, id = pcall(GameUI.pause.row, { text = "Homestead (F12)" })
     if ok2 and type(id) == "number" then
         pause_row_id = id
         pause_row_tried = true
@@ -206,11 +206,11 @@ local init_ticks = 0
 
 main_menu = build_main_menu()
 UI.open_with(main_menu, {
-    key = "F7",
+    key = "F12",
     pad = { "LB", "DPAD_DOWN" },
 })
 
-vise.log("Homestead in-game loaded! Pause menu row + F7 (or LB + D-Pad Down) ready.")
+vise.log("Homestead in-game loaded! Pause menu row + F12 (or LB + D-Pad Down) ready.")
 
 vise.on_tick(function(dt: number)
     if not blips_initialized and vise.native and vise.native.available and vise.native.available() then

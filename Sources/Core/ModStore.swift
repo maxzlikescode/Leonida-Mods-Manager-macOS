@@ -63,7 +63,7 @@ final class ModStore: ObservableObject {
         }
         checkForUpdates()
         watchGame()
-        ModHUD.shared.register { [weak self] in self?.modStatusText() ?? "" }
+        ModHUD.shared.register({ [weak self] in self?.modStatusText() ?? "" }, hudKey: keybinds.modsHudKey)
         detectGamePath()
         prepareModsFolder()
         loadKeybinds()
@@ -510,6 +510,36 @@ final class ModStore: ObservableObject {
         hasSixMHostEnabled && hasViceHookEnabled
     }
 
+    /// Real cross-mod conflicts detected across enabled plugins and scripts.
+    var detectedConflicts: [String] {
+        var warnings: [String] = []
+        let enabledNames = Set(installedMods.filter(\.enabled).map { $0.fileName.lowercased() })
+
+        // 1. Duplicate plugin filenames between mods/ and mods/plugins/.
+        var seen: [String: [String]] = [:]
+        for mod in installedMods where mod.enabled {
+            seen[mod.fileName.lowercased(), default: []].append(mod.id)
+        }
+        for (name, ids) in seen where ids.count > 1 {
+            warnings.append("Duplicate plugin enabled: \(name) appears in both mods/ and mods/plugins/.")
+        }
+
+        // 2. Overlapping speedometers.
+        if enabledNames.contains("betterspeedometer.asi") && enabledNames.contains("speedometer.asi") {
+            warnings.append("Two speedometers are enabled (BetterSpeedometer.asi and Speedometer.asi). Disable one to avoid overlapping HUDs.")
+        }
+
+        // 3. Duplicate Discord RPC plugins.
+        if let dir = modsDir {
+            let luaRPC = FileManager.default.fileExists(atPath: dir.appendingPathComponent("scripts/lml_rpc/main.lua").path)
+            if enabledNames.contains("vi_rpc.asi") && luaRPC {
+                warnings.append("Two Discord RPC mods are active (vi_rpc.asi and scripts/lml_rpc). Disable vi_rpc.asi to avoid duplicate presence updates.")
+            }
+        }
+
+        return warnings.sorted()
+    }
+
     func switchToSinglePlayerVINCO() {
         guard let dir = modsDir else { return }
         var disabled = readDisabledSet(in: dir)
@@ -674,6 +704,9 @@ final class ModStore: ObservableObject {
         env["WINMAC_MODS"] = "1"
         env["WINMAC_PREWARM"] = "auto"
         env["WINMAC_NO_F7_FP"] = "1"
+        if UserDefaults.standard.bool(forKey: "experimentalMetalOverlay") {
+            env["WINMAC_METAL_OVERLAY"] = "1"
+        }
         env["WINMAC_MODS_HUD_KEY"] = keybinds.modsHudKey
         env["WINMAC_SIXM_MENU_KEY"] = keybinds.sixmMenuKey
         saveKeybinds()
@@ -712,6 +745,20 @@ final class ModStore: ObservableObject {
         // Multiplayer variables never carry over from the shell or saved WinMac settings.
         for key in env.keys where key.hasPrefix("SIXM_") || key.hasPrefix("LARP_") { env[key] = nil }
         if context.isMultiplayer, let mods = modsDir {
+            // Ensure sixm.dll and sixm_host.dll are not left renamed as .disabled from Story Mode.
+            let fm = FileManager.default
+            var disabled = readDisabledSet(in: mods)
+            for name in ["sixm.dll", "sixm_host.dll"] {
+                disabled.remove(name)
+                let disabledURL = mods.appendingPathComponent(name + ".disabled")
+                let activeURL = mods.appendingPathComponent(name)
+                if fm.fileExists(atPath: disabledURL.path) && !fm.fileExists(atPath: activeURL.path) {
+                    try? fm.moveItem(at: disabledURL, to: activeURL)
+                }
+            }
+            applyDisabledExtension(in: mods, disabled: disabled)
+            writeDisabledSet(disabled, in: mods)
+
             let wine = { (url: URL) in "Z:" + url.path.replacingOccurrences(of: "/", with: "\\") }
             try? FileManager.default.createDirectory(at: FasterMP.dataRoot, withIntermediateDirectories: true)
             env["SIXM_LAUNCH_JOIN"] = "1"
@@ -1033,15 +1080,34 @@ extension ModStore {
     }
 }
 
-/// A click-through panel toggled by Control+Option+M, even while the game has focus.
+/// A click-through panel toggled by Fn+F2 (or Control+Option+M), even while the game has focus.
 @MainActor
 final class ModHUD {
     static let shared = ModHUD()
     private var panel: NSPanel?
     private var content: (() -> String)?
     private var hotKey: EventHotKeyRef?
+    private var fKeyHotKey: EventHotKeyRef?
 
-    func register(_ content: @escaping () -> String) {
+    private static func carbonKeyCode(for key: String) -> UInt32 {
+        switch key.lowercased() {
+        case "f1": return UInt32(kVK_F1)
+        case "f2": return UInt32(kVK_F2)
+        case "f3": return UInt32(kVK_F3)
+        case "f4": return UInt32(kVK_F4)
+        case "f5": return UInt32(kVK_F5)
+        case "f6": return UInt32(kVK_F6)
+        case "f7": return UInt32(kVK_F7)
+        case "f8": return UInt32(kVK_F8)
+        case "f9": return UInt32(kVK_F9)
+        case "f10": return UInt32(kVK_F10)
+        case "f11": return UInt32(kVK_F11)
+        case "f12": return UInt32(kVK_F12)
+        default: return UInt32(kVK_F2)
+        }
+    }
+
+    func register(_ content: @escaping () -> String, hudKey: String = "f2") {
         self.content = content
         guard hotKey == nil else { return }
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -1049,9 +1115,22 @@ final class ModHUD {
             DispatchQueue.main.async { MainActor.assumeIsolated { ModHUD.shared.toggle() } }
             return noErr
         }, 1, &spec, nil, nil)
-        let id = EventHotKeyID(signature: OSType(0x4C4D4844), id: 1)
-        RegisterEventHotKey(UInt32(kVK_ANSI_M), UInt32(controlKey | optionKey), id,
+        let id1 = EventHotKeyID(signature: OSType(0x4C4D4844), id: 1)
+        RegisterEventHotKey(UInt32(kVK_ANSI_M), UInt32(controlKey | optionKey), id1,
                             GetApplicationEventTarget(), 0, &hotKey)
+        let id2 = EventHotKeyID(signature: OSType(0x4C4D4844), id: 2)
+        RegisterEventHotKey(Self.carbonKeyCode(for: hudKey), 0, id2,
+                            GetApplicationEventTarget(), 0, &fKeyHotKey)
+    }
+
+    func updateHudKey(_ hudKey: String) {
+        if let old = fKeyHotKey {
+            UnregisterEventHotKey(old)
+            fKeyHotKey = nil
+        }
+        let id2 = EventHotKeyID(signature: OSType(0x4C4D4844), id: 2)
+        RegisterEventHotKey(Self.carbonKeyCode(for: hudKey), 0, id2,
+                            GetApplicationEventTarget(), 0, &fKeyHotKey)
     }
 
     func toggle() {
@@ -1060,17 +1139,20 @@ final class ModHUD {
             panel = nil
             return
         }
-        let label = NSTextField(wrappingLabelWithString: content?() ?? "")
-        label.font = .monospacedSystemFont(ofSize: 14, weight: .medium)
+        let text = content?() ?? "No mods loaded."
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = .monospacedSystemFont(ofSize: 13.5, weight: .medium)
         label.textColor = .white
         label.preferredMaxLayoutWidth = 520
         let size = label.sizeThatFits(NSSize(width: 520, height: 2000))
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: size.width + 32, height: size.height + 32))
-        label.frame = NSRect(x: 16, y: 16, width: size.width, height: size.height)
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: size.width + 36, height: size.height + 32))
+        label.frame = NSRect(x: 18, y: 16, width: size.width, height: size.height)
         box.addSubview(label)
         box.wantsLayer = true
-        box.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.85).cgColor
-        box.layer?.cornerRadius = 12
+        box.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.84).cgColor
+        box.layer?.cornerRadius = 14
+        box.layer?.borderWidth = 1
+        box.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
 
         let new = NSPanel(contentRect: box.frame, styleMask: [.borderless, .nonactivatingPanel],
                           backing: .buffered, defer: false)

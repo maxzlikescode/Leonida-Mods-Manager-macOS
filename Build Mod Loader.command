@@ -28,6 +28,7 @@ swiftc -target arm64-apple-macosx15.0 -O \
     "$src/Views/SavesView.swift" \
     "$src/Core/ScriptPackages.swift" \
     "$src/Views/OnlineView.swift" \
+    "$src/Views/JasonLuciaView.swift" \
     "$src/Core/RichPresence.swift" \
     "$src/Views/RPCView.swift" \
     "$src/App/App.swift" \
@@ -43,6 +44,7 @@ cp -R Resources/vise-lib "$bundle/Resources/"
 cp -R Resources/vise-runtime "$bundle/Resources/"
 cp -R Resources/dependencies "$bundle/Resources/"
 cp -R Resources/rpc "$bundle/Resources/"
+cp -R Resources/duo "$bundle/Resources/"
 cp -R Resources/winmac-nui-patch "$bundle/Resources/"
 cp Resources/vise-previous.json "$bundle/Resources/"
 mv -f "$work/lua" "$bundle/Resources/rpc/lua"

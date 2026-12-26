@@ -71,20 +71,6 @@ struct SupportedModsView: View {
             assetKeywords: ["victory", "zip", "asi"]
         ),
         SupportedModEntry(
-            id: "vinco",
-            name: "VINCO / ViceHook Mod Menu",
-            files: ["vicehook.dll", "vicemenu.asi"],
-            badge: "Menu may not draw",
-            badgeColor: .orange,
-            mode: "Single-Player (Partial Online)",
-            hotkeys: "Fn+F4 Menu · ` Console · Insert Reload",
-            summary: "ViceHook.dll hosts VISE ABI 1.8 plugins and Lua mods. Its menu is drawn with Direct2D, which may not work under WinMac: the menu may not appear, and black screens have been reported.",
-            notes: "Supports .asi plugins, console commands, and live reload.",
-            githubRepo: "BattleOnTheRock/VINCO",
-            githubURL: "https://github.com/BattleOnTheRock/VINCO",
-            assetKeywords: ["win64", "zip"]
-        ),
-        SupportedModEntry(
             id: "vicehook",
             name: "ViceHook Script Host",
             files: ["vicehook.dll"],

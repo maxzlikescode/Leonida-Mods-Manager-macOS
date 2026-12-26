@@ -206,16 +206,21 @@ enum Theme {
 }
 
 extension View {
-    /// Applies real native macOS 26+ Liquid Glass when the Liquid Glass theme is active.
+    /// Applies real native macOS 26+ Liquid Glass as a static background layer
+    /// so scrolling/animating child content never forces the glass surface to rebuild.
     @ViewBuilder
     func adaptiveGlassPanel(isGlass: Bool, cornerRadius: CGFloat = 20, interactive: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if isGlass {
             if #available(macOS 26.0, *) {
-                self.glassEffect(
-                    interactive ? .clear.interactive() : .clear,
-                    in: shape
-                )
+                self.background {
+                    Color.clear
+                        .glassEffect(
+                            interactive ? .clear.interactive() : .clear,
+                            in: shape
+                        )
+                        .allowsHitTesting(false)
+                }
             } else {
                 self.background(.ultraThinMaterial, in: shape)
             }
@@ -226,9 +231,9 @@ extension View {
         }
     }
 
-    /// Applies real native tinted Liquid Glass to buttons/pills on macOS 26+.
+    /// Applies lightweight tinted Liquid Glass to buttons/pills on macOS 26+.
     @ViewBuilder
-    func adaptiveGlassPill(isGlass: Bool, tint: Color, cornerRadius: CGFloat = 12, interactive: Bool = true) -> some View {
+    func adaptiveGlassPill(isGlass: Bool, tint: Color, cornerRadius: CGFloat = 12, interactive: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if isGlass {
             if #available(macOS 26.0, *) {

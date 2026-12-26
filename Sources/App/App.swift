@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 enum SidebarSection: String, CaseIterable, Identifiable {
     case mods = "Mods"
     case online = "Online"
+    case duo = "Jason & Lucia"
+    case keybinds = "Keybinds"
     case scripts = "Scripts"
     case rpc = "RPC"
     case saves = "Save Files"
@@ -17,6 +19,8 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         switch self {
         case .mods: return "puzzlepiece.extension"
         case .online: return "person.2"
+        case .duo: return "person.2.crop.square.stack"
+        case .keybinds: return "keyboard"
         case .scripts: return "scroll"
         case .rpc: return "dot.radiowaves.left.and.right"
         case .saves: return "externaldrive"
@@ -78,7 +82,6 @@ struct RootView: View {
                     mainCanvas
                 }
             }
-            .adaptiveGlassGroup(isGlass: activeTheme.isGlass, spacing: 14)
             .padding(12)
             .animation(noAnimations ? nil : Theme.navSpring, value: themeManager.railSide)
         }
@@ -255,8 +258,8 @@ struct RootView: View {
                         .background {
                             if active {
                                 Color.clear
-                                    .adaptiveGlassPill(isGlass: activeTheme.isGlass, tint: activeTheme.accent, cornerRadius: 11, interactive: true)
-                                    .shadow(color: activeTheme.accent.opacity(activeTheme.isGlass ? 0.16 : 0.24), radius: 6, y: 2)
+                                    .adaptiveGlassPill(isGlass: activeTheme.isGlass, tint: activeTheme.accent, cornerRadius: 11, interactive: false)
+                                    .shadow(color: activeTheme.isGlass ? .clear : activeTheme.accent.opacity(0.24), radius: 6, y: 2)
                                     .matchedGeometryEffect(id: "rail-pill", in: navHighlight)
                             }
                         }
@@ -475,6 +478,10 @@ struct RootView: View {
                 ModsPageView(store: store, sixmMonitor: sixmMonitor)
             case .online:
                 OnlineView(store: store)
+            case .duo:
+                JasonLuciaView(store: store)
+            case .keybinds:
+                KeybindsView(store: store)
             case .supported:
                 SupportedModsView(store: store)
             case .saves:
@@ -487,15 +494,12 @@ struct RootView: View {
                 SettingsView(store: store, showSetupWizard: $showSetupWizard)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .adaptiveGlassPanel(isGlass: activeTheme.isGlass, cornerRadius: 20)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .id(selection)
-        .transition(.asymmetric(
-            insertion: .opacity.combined(with: .scale(scale: 0.992, anchor: .center)).combined(with: .offset(x: themeManager.isRightRail ? -8 : 8)),
-            removal: .opacity
-        ))
-        .animation(noAnimations ? nil : Theme.pageTransition, value: selection)
+        .transition(.opacity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(noAnimations ? nil : .easeOut(duration: 0.14), value: selection)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .adaptiveGlassPanel(isGlass: activeTheme.isGlass, cornerRadius: 20)
     }
 
     private func shortcut(for item: SidebarSection) -> KeyboardShortcut {
@@ -656,6 +660,28 @@ struct ModsPageView: View {
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.14)))
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.orange.opacity(0.35), lineWidth: 1))
+            }
+
+            // Cross-mod conflict warnings (duplicates, overlapping HUDs, etc.)
+            let conflicts = store.detectedConflicts
+            if !conflicts.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text("\(conflicts.count) mod conflict\(conflicts.count == 1 ? "" : "s") detected")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    ForEach(conflicts, id: \.self) { warning in
+                        Text("• \(warning)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.12)))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.orange.opacity(0.32), lineWidth: 1))
             }
 
             // Search & bulk toggles
@@ -957,6 +983,7 @@ private struct SettingsView: View {
     @AppStorage("onLaunch") private var onLaunch = "stay"
     @AppStorage("autoLaunch") private var autoLaunch = false
     @AppStorage("confirmRemove") private var confirmRemove = true
+    @AppStorage("experimentalMetalOverlay") private var experimentalMetalOverlay = false
     @State private var showLogs = false
 
     var body: some View {
@@ -1054,6 +1081,12 @@ private struct SettingsView: View {
             Section("Behaviour") {
                 Toggle("Launch the game when the loader opens", isOn: $autoLaunch)
                 Toggle("Ask before removing a mod", isOn: $confirmRemove)
+            }
+            Section("Experimental") {
+                Toggle("Metal Overlay Bridge (Win32 layered windows → Metal)", isOn: $experimentalMetalOverlay)
+                Text("Routes ViceHook, Kerosene, and ViceDash software overlays directly onto the native Metal layer so they work smoothly in fullscreen without stealing focus.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section("Updates") {
                 Text(store.updateStatus).foregroundStyle(.secondary)
