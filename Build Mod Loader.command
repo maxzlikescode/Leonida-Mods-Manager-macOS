@@ -22,6 +22,7 @@ swiftc -target arm64-apple-macosx15.0 -O \
     "$src/Views/SetupWizardView.swift" \
     "$src/Views/SupportedModsView.swift" \
     "$src/Views/KeybindsView.swift" \
+    "$src/Views/LiveLogsView.swift" \
     "$src/Views/BrowseView.swift" \
     "$src/Views/GameBananaView.swift" \
     "$src/Views/ScriptsView.swift" \

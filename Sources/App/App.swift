@@ -7,6 +7,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     case online = "Online"
     case duo = "Jason & Lucia"
     case keybinds = "Keybinds"
+    case logs = "Live Logs"
     case scripts = "Scripts"
     case rpc = "RPC"
     case saves = "Save Files"
@@ -21,6 +22,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .online: return "person.2"
         case .duo: return "person.2.crop.square.stack"
         case .keybinds: return "keyboard"
+        case .logs: return "terminal"
         case .scripts: return "scroll"
         case .rpc: return "dot.radiowaves.left.and.right"
         case .saves: return "externaldrive"
@@ -482,6 +484,8 @@ struct RootView: View {
                 JasonLuciaView(store: store)
             case .keybinds:
                 KeybindsView(store: store)
+            case .logs:
+                LiveLogsView(store: store)
             case .supported:
                 SupportedModsView(store: store)
             case .saves:
