@@ -24,9 +24,13 @@ struct SupportedModsView: View {
     @State private var downloadMessage: String = ""
     @State private var rpcInstalled: Bool = false
     @State private var rpcRunning: Bool = false
-    @AppStorage("supportedExpandedID") private var expandedID = ""
+    @AppStorage("supportedExpandedID") private var expandedID = "kerosene"
     @AppStorage("supportedInstalledOnly") private var installedOnly = false
     @State private var query = ""
+
+    private var selectedEntry: SupportedModEntry? {
+        visibleMods.first { $0.id == expandedID } ?? visibleMods.first
+    }
 
     private var visibleMods: [SupportedModEntry] {
         Self.catalog.filter { entry in
@@ -131,52 +135,229 @@ struct SupportedModsView: View {
     ]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Supported Mods").font(.title2.weight(.bold))
-                    Text("v\(store.appVersion)").font(.callout).foregroundStyle(.secondary)
-                    Spacer()
-                    Button { store.openModsFolder() } label: { Label("Mods Folder", systemImage: "folder") }
-                        .disabled(store.modsDir == nil)
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader(
+                "Supported Mods",
+                subtitle: "Verified integrations and dependencies for WinMac v\(store.appVersion)."
+            ) {
+                Button { store.openModsFolder() } label: { Label("Mods Folder", systemImage: "folder") }
+                    .controlSize(.small)
+                    .disabled(store.modsDir == nil)
+            }
 
-                Label("Downloads aren’t malware-checked. Only install from GitHub pages you trust.", systemImage: "exclamationmark.triangle")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 12) {
+                InlineNotice("Downloads aren’t malware-checked. Only install from GitHub pages you trust.", tone: .warning)
 
                 if !downloadMessage.isEmpty {
-                    HStack {
-                        Text(downloadMessage).font(.callout)
-                        Spacer()
-                        Button("Dismiss") { downloadMessage = "" }.buttonStyle(.borderless)
+                    InlineNotice(downloadMessage, tone: .info) {
+                        Button("Dismiss") { downloadMessage = "" }
+                            .controlSize(.mini)
                     }
-                    .padding(14)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Theme.accent.opacity(0.10)))
                 }
 
-                HStack(spacing: 16) {
-                    TextField("Search mods", text: $query)
-                        .textFieldStyle(.roundedBorder)
-                    Toggle("Installed only", isOn: $installedOnly)
-                }
+                // Master–Detail catalog
+                HStack(alignment: .top, spacing: 14) {
+                    // Left catalog list
+                    VStack(spacing: 10) {
+                        HStack(spacing: 8) {
+                            TextField("Search catalog…", text: $query)
+                                .textFieldStyle(.roundedBorder)
+                                .controlSize(.small)
+                            Toggle("", isOn: $installedOnly)
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                                .controlSize(.small)
+                                .help("Installed only")
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.top, 12)
 
-                LazyVStack(spacing: 12) {
-                    ForEach(visibleMods) { supportedCard($0) }
-                }
-                if visibleMods.isEmpty {
-                    Text("No mods match.").foregroundStyle(.secondary)
-                }
+                        if visibleMods.isEmpty {
+                            EmptyStatePanel(
+                                icon: "magnifyingglass",
+                                title: "No matches",
+                                message: "Try clearing search or filter.",
+                                minHeight: 160
+                            )
+                        } else {
+                            ScrollView {
+                                LazyVStack(spacing: 2) {
+                                    ForEach(visibleMods) { entry in
+                                        let state = installState(for: entry)
+                                        let active = selectedEntry?.id == entry.id
+                                        Button {
+                                            withAnimation(.easeOut(duration: 0.14)) {
+                                                expandedID = entry.id
+                                            }
+                                        } label: {
+                                            HStack(spacing: 10) {
+                                                Circle().fill(state.color).frame(width: 7, height: 7)
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    Text(entry.name)
+                                                        .font(.subheadline.weight(active ? .semibold : .medium))
+                                                        .foregroundStyle(.primary)
+                                                        .lineLimit(1)
+                                                    Text(entry.badge)
+                                                        .font(.caption2)
+                                                        .foregroundStyle(.secondary)
+                                                        .lineLimit(1)
+                                                }
+                                                Spacer()
+                                            }
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 8)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                    .fill(active ? Theme.accent.opacity(0.14) : Color.clear)
+                                            )
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .modifier(SubtleHoverRow(cornerRadius: 8))
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.bottom, 10)
+                            }
+                        }
+                    }
+                    .frame(width: 248)
+                    .background(Theme.cardFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
 
-                Text("Other mods: drop a .zip, .dll or .asi into the Mods page.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    // Right detail pane
+                    if let entry = selectedEntry {
+                        supportedDetailPane(entry)
+                            .id(entry.id)
+                            .transition(.opacity)
+                    } else {
+                        EmptyStatePanel(
+                            icon: "checkmark.seal",
+                            title: "Select an integration",
+                            message: "Pick a supported mod from the list to view details, hotkeys, and downloads."
+                        )
+                        .background(Theme.cardFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+                    }
+                }
+                .frame(maxHeight: .infinity)
             }
-            .padding(28)
-            .frame(maxWidth: 760)
-            .frame(maxWidth: .infinity)
+            .padding(24)
         }
         .onAppear { refreshRPCStatus() }
+    }
+
+    private func supportedDetailPane(_ entry: SupportedModEntry) -> some View {
+        let state = installState(for: entry)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 8) {
+                            Text(entry.name)
+                                .font(.title3.weight(.bold))
+                            StatusBadge(text: entry.badge, color: entry.badgeColor)
+                        }
+                        HStack(spacing: 6) {
+                            Circle().fill(state.color).frame(width: 7, height: 7)
+                            Text(state.label)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    if !state.mods.isEmpty {
+                        let allEnabled = state.mods.allSatisfy(\.enabled)
+                        Button(allEnabled ? "Disable" : "Enable") {
+                            for m in state.mods where m.enabled == allEnabled { store.toggleMod(m) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(allEnabled ? .secondary : Theme.accent)
+                        .controlSize(.small)
+                    } else if entry.id == "discord-rpc" && rpcInstalled {
+                        Button(rpcRunning ? "Restart RPC" : "Start RPC") { restartRPCBridge() }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                    } else if entry.githubRepo != nil {
+                        downloadButton(entry, "Download")
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                    }
+                }
+
+                if !state.mods.isEmpty {
+                    ForEach(Self.dependencies[entry.id] ?? [], id: \.self) { requirementWarning($0) }
+                }
+
+                if entry.id == "sixm" {
+                    InlineNotice("Live in-app monitor is disabled until a future update.", tone: .warning)
+                }
+
+                Text(entry.summary)
+                    .font(.callout)
+                    .foregroundStyle(.primary.opacity(0.92))
+                    .fixedSize(horizontal: false, vertical: true)
+
+                // Structured facts grid
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    factBox("MODE", entry.mode, icon: "gamecontroller")
+                    factBox("HOTKEYS", entry.hotkeys, icon: "keyboard")
+                }
+
+                factBox("FILES", entry.files.joined(separator: "  ·  "), icon: "doc.on.doc")
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("NOTES")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                    Text(entry.notes)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Divider().opacity(0.6)
+
+                HStack(spacing: 10) {
+                    if let urlString = entry.githubURL, let url = URL(string: urlString) {
+                        Button("View on GitHub") { NSWorkspace.shared.open(url) }
+                            .controlSize(.small)
+                    }
+                    if entry.githubRepo != nil && (!state.mods.isEmpty || (rpcInstalled && entry.id == "discord-rpc")) {
+                        downloadButton(entry, "Download Latest")
+                            .controlSize(.small)
+                    }
+                    if entry.id == "discord-rpc" && rpcInstalled {
+                        Button("Bridge Folder") { NSWorkspace.shared.open(rpcDir) }
+                            .controlSize(.small)
+                    }
+                    Spacer()
+                }
+            }
+            .padding(20)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Theme.cardFill)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+    }
+
+    private func factBox(_ label: String, _ value: String, icon: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(label, systemImage: icon)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.tertiary)
+            Text(value)
+                .font(.caption.weight(.medium))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.035)))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
     }
 
     private func installState(for entry: SupportedModEntry) -> (label: String, color: Color, mods: [InstalledMod]) {
@@ -212,72 +393,95 @@ struct SupportedModsView: View {
     private func supportedCard(_ entry: SupportedModEntry) -> some View {
         let state = installState(for: entry)
         let open = expandedID == entry.id
-        return VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 16) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.15)) { expandedID = open ? "" : entry.id }
-                } label: {
-                    HStack(spacing: 16) {
-                        Image(systemName: "chevron.right")
-                            .rotationEffect(.degrees(open ? 90 : 0))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 12)
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(entry.name).font(.title3.weight(.semibold))
-                            HStack(spacing: 6) {
-                                Circle().fill(state.color).frame(width: 7, height: 7)
-                                Text(state.label).font(.callout).foregroundStyle(.secondary)
+        return SectionSurface(padding: 14) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) { expandedID = open ? "" : entry.id }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .rotationEffect(.degrees(open ? 90 : 0))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 12)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 8) {
+                                    Text(entry.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    StatusBadge(text: entry.badge, color: entry.badgeColor)
+                                }
+                                HStack(spacing: 5) {
+                                    Circle().fill(state.color).frame(width: 6, height: 6)
+                                    Text(state.label)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
+                            Spacer()
                         }
-                        Spacer()
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+
+                    if !state.mods.isEmpty {
+                        let allEnabled = state.mods.allSatisfy(\.enabled)
+                        Button(allEnabled ? "Disable" : "Enable") {
+                            for m in state.mods where m.enabled == allEnabled { store.toggleMod(m) }
+                        }
+                        .controlSize(.small)
+                    } else if entry.id == "discord-rpc" && rpcInstalled {
+                        Button(rpcRunning ? "Restart RPC" : "Start RPC") { restartRPCBridge() }
+                            .controlSize(.small)
+                    } else if entry.githubRepo != nil {
+                        downloadButton(entry, "Download")
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                    }
                 }
-                .buttonStyle(.plain)
 
                 if !state.mods.isEmpty {
-                    let allEnabled = state.mods.allSatisfy(\.enabled)
-                    Button(allEnabled ? "Disable" : "Enable") {
-                        for m in state.mods where m.enabled == allEnabled { store.toggleMod(m) }
-                    }
-                } else if entry.id == "discord-rpc" && rpcInstalled {
-                    Button(rpcRunning ? "Restart RPC" : "Start RPC") { restartRPCBridge() }
-                } else if entry.githubRepo != nil {
-                    downloadButton(entry, "Download").buttonStyle(.borderedProminent)
+                    ForEach(Self.dependencies[entry.id] ?? [], id: \.self) { requirementWarning($0) }
                 }
-            }
-            .controlSize(.large)
 
-            if !state.mods.isEmpty {
-                ForEach(Self.dependencies[entry.id] ?? [], id: \.self) { requirementWarning($0) }
-            }
-
-            if open {
-                Divider()
-                Text(entry.summary).font(.body).lineSpacing(3)
-                Text("\(entry.badge)  ·  \(entry.mode)\nKeys: \(entry.hotkeys)\nFiles: \(entry.files.joined(separator: ", "))")
-                    .font(.callout)
-                    .lineSpacing(5)
-                    .textSelection(.enabled)
-                Text(entry.notes).font(.callout).foregroundStyle(.secondary)
-                if entry.id == "sixm" {
-                    pill("Live monitor disabled until a future update", .orange)
-                }
-                HStack(spacing: 10) {
-                    if let urlString = entry.githubURL, let url = URL(string: urlString) {
-                        Button("View on GitHub") { NSWorkspace.shared.open(url) }
+                if open {
+                    Divider().opacity(0.6)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(entry.summary)
+                            .font(.caption)
+                            .foregroundStyle(.primary.opacity(0.9))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Mode: \(entry.mode)  ·  Keys: \(entry.hotkeys)\nFiles: \(entry.files.joined(separator: ", "))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                        Text(entry.notes)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if entry.id == "sixm" {
+                            StatusBadge(text: "Live monitor disabled until a future update", color: .orange)
+                        }
+                        HStack(spacing: 8) {
+                            if let urlString = entry.githubURL, let url = URL(string: urlString) {
+                                Button("View on GitHub") { NSWorkspace.shared.open(url) }
+                                    .controlSize(.small)
+                            }
+                            if entry.githubRepo != nil && (!state.mods.isEmpty || rpcInstalled && entry.id == "discord-rpc") {
+                                downloadButton(entry, "Download Latest")
+                                    .controlSize(.small)
+                            }
+                            if entry.id == "discord-rpc" && rpcInstalled {
+                                Button("Bridge Folder") { NSWorkspace.shared.open(rpcDir) }
+                                    .controlSize(.small)
+                            }
+                        }
+                        .padding(.top, 2)
                     }
-                    if entry.githubRepo != nil && (!state.mods.isEmpty || rpcInstalled && entry.id == "discord-rpc") {
-                        downloadButton(entry, "Download Latest")
-                    }
-                    if entry.id == "discord-rpc" && rpcInstalled {
-                        Button("Bridge Folder") { NSWorkspace.shared.open(rpcDir) }
-                    }
+                    .transition(.opacity)
                 }
             }
         }
-        .padding(20)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Theme.cardFill))
     }
 
     /// Warns when an installed mod's requirement is missing or switched off.

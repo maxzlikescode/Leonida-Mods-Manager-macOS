@@ -280,3 +280,250 @@ struct ClearWindowBackdrop: NSViewRepresentable {
         view.state = .active
     }
 }
+
+// MARK: - Shared Design-System Primitives (matching PerformanceView quality)
+
+enum NoticeTone {
+    case warning
+    case error
+    case info
+    case success
+
+    var color: Color {
+        switch self {
+        case .warning: return .orange
+        case .error: return .red
+        case .info: return Theme.accent
+        case .success: return .green
+        }
+    }
+
+    var defaultIcon: String {
+        switch self {
+        case .warning: return "exclamationmark.triangle.fill"
+        case .error: return "xmark.octagon.fill"
+        case .info: return "info.circle.fill"
+        case .success: return "checkmark.circle.fill"
+        }
+    }
+}
+
+/// Unified page header bar with title, subtitle, optional trailing controls, and subtle divider.
+struct PageHeader<Trailing: View>: View {
+    let title: String
+    let subtitle: String?
+    @ViewBuilder var trailing: () -> Trailing
+
+    init(
+        _ title: String,
+        subtitle: String? = nil,
+        @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 14) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.title2.weight(.bold))
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                }
+                Spacer(minLength: 8)
+                trailing()
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            .padding(.bottom, 14)
+
+            Divider().opacity(0.6)
+        }
+    }
+}
+
+/// Clean card container matching PerformanceView (`12 pt` continuous radius, subtle fill + hairline border).
+struct SectionSurface<Content: View>: View {
+    var title: String? = nil
+    var systemImage: String? = nil
+    var padding: CGFloat = 16
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let title {
+                if let systemImage {
+                    Label(title, systemImage: systemImage)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                } else {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                }
+            }
+            content()
+        }
+        .padding(padding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Theme.cardFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Theme.border, lineWidth: 0.75)
+        )
+    }
+}
+
+/// Compact inline notice banner with subtle tint and hairline border.
+struct InlineNotice<Action: View>: View {
+    let tone: NoticeTone
+    let message: String
+    var icon: String? = nil
+    @ViewBuilder var action: () -> Action
+
+    init(
+        _ message: String,
+        tone: NoticeTone = .warning,
+        icon: String? = nil,
+        @ViewBuilder action: @escaping () -> Action = { EmptyView() }
+    ) {
+        self.message = message
+        self.tone = tone
+        self.icon = icon
+        self.action = action
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 9) {
+            Image(systemName: icon ?? tone.defaultIcon)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(tone.color)
+            Text(message)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(tone == .warning || tone == .error ? tone.color : .primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            action()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8.5)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(tone.color.opacity(0.09))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(tone.color.opacity(0.26), lineWidth: 0.75)
+        )
+    }
+}
+
+/// Subtle capsule badge for counts, states, and tags.
+struct StatusBadge: View {
+    let text: String
+    var color: Color = .secondary
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.semibold).monospacedDigit())
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(color.opacity(0.14)))
+            .foregroundStyle(color)
+    }
+}
+
+/// Consistent centered empty state with icon, title, concise description, and optional action.
+struct EmptyStatePanel<Action: View>: View {
+    let icon: String
+    let title: String
+    let message: String
+    var minHeight: CGFloat = 200
+    @ViewBuilder var action: () -> Action
+
+    init(
+        icon: String,
+        title: String,
+        message: String,
+        minHeight: CGFloat = 200,
+        @ViewBuilder action: @escaping () -> Action = { EmptyView() }
+    ) {
+        self.icon = icon
+        self.title = title
+        self.message = message
+        self.minHeight = minHeight
+        self.action = action
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 28, weight: .light))
+                .foregroundStyle(.tertiary)
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 340)
+            action()
+                .padding(.top, 4)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, minHeight: minHeight, maxHeight: .infinity)
+    }
+}
+
+/// Smooth, understated row hover tint matching PerformanceView.
+struct SubtleHoverRow: ViewModifier {
+    var cornerRadius: CGFloat = 0
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(hovering ? Color.primary.opacity(0.038) : Color.clear)
+            )
+            .onHover { inside in
+                if reduceMotion {
+                    hovering = inside
+                } else {
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        hovering = inside
+                    }
+                }
+            }
+    }
+}
+
+/// Inline status confirmation text with subtle icon and fade transition.
+struct InlineStatusText: View {
+    let message: String
+    var isWarning: Bool = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: isWarning ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                .font(.caption)
+            Text(message)
+                .font(.caption.weight(.medium))
+                .lineLimit(2)
+        }
+        .foregroundStyle(isWarning ? Color.orange : Theme.accent)
+        .transition(.opacity)
+    }
+}

@@ -1,59 +1,155 @@
 #!/usr/bin/env python3
-"""Idempotently installs the native WKWebView NUI bridge into a WinMac checkout.
+"""Idempotently installs WinMac bridge, mod-filtering, pause-menu, and F7 patches.
+
+Supports both WinMac v0.1.18+ (which includes `memory_writable` at call slot 31)
+and older checkouts (without `memory_writable`).
 
 RULE: Never bundle, download, or redistribute Apple's Game Porting Toolkit (GPTK /
 D3DMetal). Users always supply their own local copy from Apple Developer.
 """
+import argparse
+import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 
-def replace_once(path: Path, old: str, new: str, sentinel: str) -> bool:
-    text = path.read_text(encoding="utf-8")
+def atomic_write(path: Path, text: str) -> None:
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def replace_any_once(path: Path, variants: list[tuple[str, str]], sentinel: str, *, dry_run: bool = False) -> bool:
+    """Replaces the first matching anchor variant in `path` if `sentinel` is absent.
+
+    Returns True if modified (or would modify in dry-run), False if already applied.
+    Raises RuntimeError with actionable details if none of the anchors match.
+    """
+    if not path.is_file():
+        raise RuntimeError(f"Expected file not found: {path}")
+    raw = path.read_text(encoding="utf-8")
+    eol = "\r\n" if "\r\n" in raw else "\n"
+    text = raw.replace("\r\n", "\n")
     if sentinel in text:
         return False
-    if old not in text:
-        raise RuntimeError(f"Could not find expected anchor in {path}")
-    path.write_text(text.replace(old, new, 1), encoding="utf-8")
-    return True
+    for old, new in variants:
+        if old in text:
+            updated = text.replace(old, new, 1)
+            if not dry_run:
+                atomic_write(path, updated.replace("\n", eol))
+            return True
+    raise RuntimeError(f"Could not find compatible patch anchor for '{sentinel}' in {path.name} ({path})")
 
 
-def main() -> int:
-    if len(sys.argv) < 2:
-        print("usage: apply-nui-patch.py <winmac-root> [--features nui,mod_filter,pause_menu]", file=sys.stderr)
-        return 2
-    root = Path(sys.argv[1]).resolve()
-    features = {"nui", "mod_filter", "pause_menu"}
-    if len(sys.argv) >= 4 and sys.argv[2] == "--features":
-        features = {f.strip() for f in sys.argv[3].split(",") if f.strip()}
-    here = Path(__file__).resolve().parent
-    if not (root / "tools/macos/metal-bridge.sh").is_file():
-        print(f"Not a valid WinMac checkout: {root}", file=sys.stderr)
-        return 1
+MOD_FILTER_HELPER = '''
+fn skip_list_from_env() -> (bool, HashSet<String>) {
+    let mut all = false;
+    let mut names = HashSet::new();
+    if let Ok(raw) = std::env::var("WINMAC_MODS_SKIP") {
+        for item in raw.split(',') {
+            let trimmed = item.trim().to_ascii_lowercase();
+            if trimmed == "*" || trimmed == "all" {
+                all = true;
+            } else if !trimmed.is_empty() {
+                names.insert(trimmed);
+            }
+        }
+    }
+    (all, names)
+}
 
-    want_bridge = ("nui" in features) or ("pause_menu" in features)
+fn online_only_from_env() -> bool {
+    std::env::var("WINMAC_MODS_ONLINE_ONLY")
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
+}
 
-    # 1. Copy standalone bridge/stage/interceptor files.
-    if want_bridge:
-        copies = [
-            ("metal-bridge-mod.sh", "tools/macos/metal-bridge-mod.sh"),
-            ("nui_stage.rs", "crates/winmac-gpu/src/nui_stage.rs"),
-            ("mod_bridge.rs", "crates/winmac-gpu/src/mod_bridge.rs"),
-        ]
-        if "nui" in features:
-            copies.append(("nui.rs", "apps/winmac/src/nui.rs"))
-        for src, dst in copies:
-            target = root / dst
+fn is_online_allowed(name_lower: &str) -> bool {
+    name_lower == "sixm.dll" || name_lower == "sixm_host.dll"
+}
+
+fn disabled_in_loadorder(dir: &Path) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let Ok(text) = std::fs::read_to_string(dir.join("loadorder.txt")) else {
+        return out;
+    };
+    for raw in text.lines() {
+        let trimmed = raw.trim();
+        if let Some(rest) = trimmed.strip_prefix('-').or_else(|| trimmed.strip_prefix('!')) {
+            let name = rest.trim().to_ascii_lowercase();
+            if !name.is_empty() {
+                out.insert(name);
+            }
+        }
+    }
+    out
+}
+
+fn should_skip_mod(path: &Path, skip_all: bool, skip_names: &HashSet<String>, online_only: bool, disabled: &HashSet<String>) -> bool {
+    let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()) else {
+        return true;
+    };
+    if name.ends_with(".disabled") {
+        return true;
+    }
+    if online_only && !is_online_allowed(&name) {
+        return true;
+    }
+    if skip_all || skip_names.contains(&name) || disabled.contains("*") || disabled.contains("all") || disabled.contains(&name) {
+        return true;
+    }
+    false
+}
+'''
+
+
+def patch_bridge_and_nui(root: Path, here: Path, features: set[str], dry_run: bool, changed: list[str]) -> None:
+    mb = root / "tools/macos/metal-bridge.sh"
+    bridge_rs = root / "crates/winmac-gpu/src/metal/bridge.rs"
+    lib_rs = root / "crates/winmac-gpu/src/lib.rs"
+    metal_mod_rs = root / "crates/winmac-gpu/src/metal/mod.rs"
+    main_rs = root / "apps/winmac/src/main.rs"
+    mods_rs = root / "apps/winmac/src/mods.rs"
+
+    # 1. Copy standalone bridge / stage / interceptor files.
+    copies = [
+        ("metal-bridge-mod.sh", "tools/macos/metal-bridge-mod.sh"),
+        ("nui_stage.rs", "crates/winmac-gpu/src/nui_stage.rs"),
+        ("mod_bridge.rs", "crates/winmac-gpu/src/mod_bridge.rs"),
+    ]
+    if "nui" in features:
+        copies.append(("nui.rs", "apps/winmac/src/nui.rs"))
+    for src, dst in copies:
+        src_path = here / src
+        if not src_path.is_file():
+            raise RuntimeError(f"Bundled patch source missing: {src_path}")
+        target = root / dst
+        if not dry_run:
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(here / src, target)
+            shutil.copy2(src_path, target)
+        changed.append(dst)
 
-    # 2. Patch tools/macos/metal-bridge.sh (WebKit framework, cursor guard, unix call entries).
-    if want_bridge:
-        mb = root / "tools/macos/metal-bridge.sh"
-        replace_once(mb, "#import <AppKit/AppKit.h>", "#import <AppKit/AppKit.h>\n#import <WebKit/WebKit.h>", "<WebKit/WebKit.h>")
-        replace_once(
-            mb,
+    # 2. Patch tools/macos/metal-bridge.sh (WebKit import, cursor guard, unix call entries, linkage).
+    if replace_any_once(
+        mb,
+        [("#import <AppKit/AppKit.h>", "#import <AppKit/AppKit.h>\n#import <WebKit/WebKit.h>")],
+        "<WebKit/WebKit.h>",
+        dry_run=dry_run,
+    ):
+        changed.append("tools/macos/metal-bridge.sh (WebKit import)")
+
+    if replace_any_once(
+        mb,
+        [(
             "static void set_mouse_captured_main(int on)\n{\n    if (on && !mouse_captured) {",
             (
                 "static _Atomic uint32_t mod_focus_mask;\n"
@@ -69,10 +165,15 @@ def main() -> int:
                 "    }\n"
                 "    if (on && !mouse_captured) {"
             ),
-            "mod_nui_wants_cursor_now",
-        )
-        replace_once(
-            mb,
+        )],
+        "mod_nui_wants_cursor_now",
+        dry_run=dry_run,
+    ):
+        changed.append("tools/macos/metal-bridge.sh (cursor guard)")
+
+    if replace_any_once(
+        mb,
+        [(
             "        if (type == NSEventTypeLeftMouseDown) {\n            if (mouse_captured) {",
             (
                 "        if (type == NSEventTypeLeftMouseDown) {\n"
@@ -82,209 +183,336 @@ def main() -> int:
                 "            }\n"
                 "            if (mouse_captured) {"
             ),
-            "if (mod_nui_wants_cursor_now()) {\n                if (mouse_captured)",
-        )
-        replace_once(
-            mb,
+        )],
+        "if (mod_nui_wants_cursor_now()) {\n                if (mouse_captured)",
+        dry_run=dry_run,
+    ):
+        changed.append("tools/macos/metal-bridge.sh (mouse click guard)")
+
+    if replace_any_once(
+        mb,
+        [(
             '__attribute__((visibility("default"))) const void *__wine_unix_call_funcs[] = {',
             'OBJC\nsh "$(dirname "$0")/metal-bridge-mod.sh" >> "$bridge_src"\ncat <<\'OBJC\' >> "$bridge_src"\n__attribute__((visibility("default"))) const void *__wine_unix_call_funcs[] = {',
-            "metal-bridge-mod.sh",
-        )
-        replace_once(
-            mb,
-            "    host_memory,\n    hdr_display,\n};",
-            "    host_memory,\n    hdr_display,\n    mod_overlay_call,\n    mod_nui_call,\n};",
-            "mod_nui_call,",
-        )
-        replace_once(
-            mb,
-            "-framework Foundation -framework AppKit",
-            "-framework Foundation -framework AppKit -framework WebKit",
-            "-framework WebKit",
-        )
+        )],
+        "metal-bridge-mod.sh",
+        dry_run=dry_run,
+    ):
+        changed.append("tools/macos/metal-bridge.sh (include mod bridge)")
+
+    # Support BOTH WinMac v0.1.18+ (has memory_writable at slot 31) and older checkouts.
+    if replace_any_once(
+        mb,
+        [
+            (
+                "    host_memory,\n    hdr_display,\n    memory_writable,\n};",
+                "    host_memory,\n    hdr_display,\n    memory_writable,\n    mod_overlay_call,\n    mod_nui_call,\n};",
+            ),
+            (
+                "    host_memory,\n    hdr_display,\n};",
+                "    host_memory,\n    hdr_display,\n    mod_overlay_call,\n    mod_nui_call,\n};",
+            ),
+        ],
+        "mod_nui_call,",
+        dry_run=dry_run,
+    ):
+        changed.append("tools/macos/metal-bridge.sh (unix call table)")
+
+    # Add -framework WebKit on every AppKit link line (both x86_64 .so and arm64 .dylib).
+    mb_raw = mb.read_text(encoding="utf-8")
+    if "-framework WebKit" not in mb_raw:
+        if "-framework Foundation -framework AppKit" not in mb_raw:
+            raise RuntimeError(f"Could not find AppKit link flag in {mb}")
+        if not dry_run:
+            atomic_write(
+                mb,
+                mb_raw.replace(
+                    "-framework Foundation -framework AppKit",
+                    "-framework Foundation -framework AppKit -framework WebKit",
+                ),
+            )
+        changed.append("tools/macos/metal-bridge.sh (-framework WebKit)")
 
     # 3. Export mod_bridge and nui_stage in crates/winmac-gpu/src/lib.rs.
-    replace_once(
-        root / "crates/winmac-gpu/src/lib.rs",
-        "pub mod frame_budget;",
-        "pub mod frame_budget;\npub mod mod_bridge;\npub mod nui_stage;",
+    if replace_any_once(
+        lib_rs,
+        [
+            ("pub mod frame_budget;", "pub mod frame_budget;\npub mod mod_bridge;\npub mod nui_stage;"),
+            ("pub mod advisor;", "pub mod advisor;\npub mod mod_bridge;\npub mod nui_stage;"),
+        ],
         "pub mod nui_stage;",
-    )
+        dry_run=dry_run,
+    ):
+        changed.append("crates/winmac-gpu/src/lib.rs")
 
-    # 4. Add ModOverlay / ModNui call slots to crates/winmac-gpu/src/metal/bridge.rs.
-    replace_once(
-        root / "crates/winmac-gpu/src/metal/bridge.rs",
-        "    HostMemory = 29,\n    HdrDisplay = 30,\n}",
-        (
-            "    HostMemory = 29,\n    HdrDisplay = 30,\n    ModOverlay = 31,\n    ModNui = 32,\n}\n\n"
-            "pub(crate) const MOD_OV_ACT_SUBMIT: u64 = 0;\n"
-            "pub(crate) const MOD_OV_ACT_SET_VISIBLE: u64 = 1;\n"
-            "pub(crate) const MOD_OV_ACT_CLEAR: u64 = 2;\n"
-            "pub(crate) const MOD_OV_ACT_SET_FOCUS: u64 = 3;\n"
-            "pub(crate) const MOD_OV_ACT_POLL_INPUT: u64 = 4;\n\n"
-            "pub(crate) const MOD_NUI_ACT_SET_ROOT: u64 = 0;\n"
-            "pub(crate) const MOD_NUI_ACT_LOAD_URL: u64 = 1;\n"
-            "pub(crate) const MOD_NUI_ACT_LOAD_HTML: u64 = 2;\n"
-            "pub(crate) const MOD_NUI_ACT_SET_VISIBLE: u64 = 3;\n"
-            "pub(crate) const MOD_NUI_ACT_SET_INTERACTIVE: u64 = 4;\n"
-            "pub(crate) const MOD_NUI_ACT_EVAL_JS: u64 = 5;\n"
-            "pub(crate) const MOD_NUI_ACT_POLL_MESSAGE: u64 = 6;\n"
-            "pub(crate) const MOD_NUI_ACT_DESTROY: u64 = 7;\n"
-            "pub(crate) const MOD_NUI_ACT_SITE_BEGIN: u64 = 8;\n"
-            "pub(crate) const MOD_NUI_ACT_SITE_PUT_FILE: u64 = 9;\n"
-            "pub(crate) const MOD_NUI_ACT_SITE_REMOVE: u64 = 10;\n"
-            "pub(crate) const MOD_NUI_ACT_STAGE_START: u64 = 11;\n"
-            "pub(crate) const MOD_NUI_ACT_SET_FOCUS: u64 = 12;\n\n"
-            "pub(crate) const MOD_NUI_FOCUS_CURSOR: u64 = 1;\n"
-            "pub(crate) const MOD_NUI_FOCUS_KEYBOARD: u64 = 2;\n\n"
-            "#[repr(C)]\n#[derive(Default, Clone, Copy, Debug)]\n"
-            "pub(crate) struct ModOverlayArgs {\n"
-            "    pub(crate) action: u64, pub(crate) pixels: u64, pub(crate) tex_w: u64, pub(crate) tex_h: u64,\n"
-            "    pub(crate) x: u64, pub(crate) y: u64, pub(crate) w: u64, pub(crate) h: u64,\n"
-            "    pub(crate) stride: u64, pub(crate) flags: u64,\n"
-            "    pub(crate) cursor_x: f64, pub(crate) cursor_y: f64, pub(crate) cursor_nx: f64, pub(crate) cursor_ny: f64,\n"
-            "    pub(crate) scroll_x: f64, pub(crate) scroll_y: f64,\n"
-            "    pub(crate) buttons: u64, pub(crate) modifiers: u64, pub(crate) vp_w: u64, pub(crate) vp_h: u64,\n"
-            "    pub(crate) focus_mask: u64, pub(crate) ok: u64,\n"
-            "}\n\n"
-            "#[repr(C)]\n#[derive(Default, Clone, Copy, Debug)]\n"
-            "pub(crate) struct ModNuiArgs {\n"
-            "    pub(crate) action: u64, pub(crate) ptr: u64, pub(crate) len: u64, pub(crate) ptr2: u64,\n"
-            "    pub(crate) len2: u64, pub(crate) flags: u64, pub(crate) out_len: u64, pub(crate) ok: u64,\n"
-            "}"
-        ),
-        "ModNui = 32",
+    # 4. Add ModOverlay / ModNui call slots matching the exact call table slot numbers.
+    shared_consts = (
+        "pub(crate) const MOD_OV_ACT_SUBMIT: u64 = 0;\n"
+        "pub(crate) const MOD_OV_ACT_SET_VISIBLE: u64 = 1;\n"
+        "pub(crate) const MOD_OV_ACT_CLEAR: u64 = 2;\n"
+        "pub(crate) const MOD_OV_ACT_SET_FOCUS: u64 = 3;\n"
+        "pub(crate) const MOD_OV_ACT_POLL_INPUT: u64 = 4;\n\n"
+        "pub(crate) const MOD_NUI_ACT_SET_ROOT: u64 = 0;\n"
+        "pub(crate) const MOD_NUI_ACT_LOAD_URL: u64 = 1;\n"
+        "pub(crate) const MOD_NUI_ACT_LOAD_HTML: u64 = 2;\n"
+        "pub(crate) const MOD_NUI_ACT_SET_VISIBLE: u64 = 3;\n"
+        "pub(crate) const MOD_NUI_ACT_SET_INTERACTIVE: u64 = 4;\n"
+        "pub(crate) const MOD_NUI_ACT_EVAL_JS: u64 = 5;\n"
+        "pub(crate) const MOD_NUI_ACT_POLL_MESSAGE: u64 = 6;\n"
+        "pub(crate) const MOD_NUI_ACT_DESTROY: u64 = 7;\n"
+        "pub(crate) const MOD_NUI_ACT_SITE_BEGIN: u64 = 8;\n"
+        "pub(crate) const MOD_NUI_ACT_SITE_PUT_FILE: u64 = 9;\n"
+        "pub(crate) const MOD_NUI_ACT_SITE_REMOVE: u64 = 10;\n"
+        "pub(crate) const MOD_NUI_ACT_STAGE_START: u64 = 11;\n"
+        "pub(crate) const MOD_NUI_ACT_SET_FOCUS: u64 = 12;\n\n"
+        "pub(crate) const MOD_NUI_FOCUS_CURSOR: u64 = 1;\n"
+        "pub(crate) const MOD_NUI_FOCUS_KEYBOARD: u64 = 2;\n\n"
+        "#[repr(C)]\n#[derive(Default, Clone, Copy, Debug)]\n"
+        "pub(crate) struct ModOverlayArgs {\n"
+        "    pub(crate) action: u64, pub(crate) pixels: u64, pub(crate) tex_w: u64, pub(crate) tex_h: u64,\n"
+        "    pub(crate) x: u64, pub(crate) y: u64, pub(crate) w: u64, pub(crate) h: u64,\n"
+        "    pub(crate) stride: u64, pub(crate) flags: u64,\n"
+        "    pub(crate) cursor_x: f64, pub(crate) cursor_y: f64, pub(crate) cursor_nx: f64, pub(crate) cursor_ny: f64,\n"
+        "    pub(crate) scroll_x: f64, pub(crate) scroll_y: f64,\n"
+        "    pub(crate) buttons: u64, pub(crate) modifiers: u64, pub(crate) vp_w: u64, pub(crate) vp_h: u64,\n"
+        "    pub(crate) focus_mask: u64, pub(crate) ok: u64,\n"
+        "}\n\n"
+        "#[repr(C)]\n#[derive(Default, Clone, Copy, Debug)]\n"
+        "pub(crate) struct ModNuiArgs {\n"
+        "    pub(crate) action: u64, pub(crate) ptr: u64, pub(crate) len: u64, pub(crate) ptr2: u64,\n"
+        "    pub(crate) len2: u64, pub(crate) flags: u64, pub(crate) out_len: u64, pub(crate) ok: u64,\n"
+        "}"
     )
+    if replace_any_once(
+        bridge_rs,
+        [
+            (
+                "    HostMemory = 29,\n    HdrDisplay = 30,\n    MemoryWritable = 31,\n}",
+                "    HostMemory = 29,\n    HdrDisplay = 30,\n    MemoryWritable = 31,\n    ModOverlay = 32,\n    ModNui = 33,\n}\n\n" + shared_consts,
+            ),
+            (
+                "    HostMemory = 29,\n    HdrDisplay = 30,\n}",
+                "    HostMemory = 29,\n    HdrDisplay = 30,\n    ModOverlay = 31,\n    ModNui = 32,\n}\n\n" + shared_consts,
+            ),
+        ],
+        "ModNui =",
+        dry_run=dry_run,
+    ):
+        changed.append("crates/winmac-gpu/src/metal/bridge.rs")
 
     # 5. Expose Metal::mod_overlay / Metal::mod_nui in crates/winmac-gpu/src/metal/mod.rs.
-    mm = root / "crates/winmac-gpu/src/metal/mod.rs"
-    replace_once(mm, "fn metal() -> Option<&'static Metal> {", "pub(crate) fn metal() -> Option<&'static Metal> {", "pub(crate) fn metal()")
-    replace_once(
-        mm,
-        "pub(crate) fn hdr_display() -> Option<DisplayArgs> {",
-        (
-            "#[cfg(windows)]\npub(crate) fn layer_hwnd() -> isize { 0 }\n\n"
-            "#[cfg(windows)]\nimpl Metal {\n"
-            "    pub(crate) fn mod_overlay(&self, mut args: bridge::ModOverlayArgs) -> bridge::ModOverlayArgs {\n"
-            "        unsafe { self.bridge.call(Call::ModOverlay, &mut args) };\n"
-            "        args\n"
-            "    }\n"
-            "    pub(crate) fn mod_nui(&self, mut args: bridge::ModNuiArgs) -> bridge::ModNuiArgs {\n"
-            "        unsafe { self.bridge.call(Call::ModNui, &mut args) };\n"
-            "        args\n"
-            "    }\n"
-            "}\n\n"
-            "pub(crate) fn hdr_display() -> Option<DisplayArgs> {"
-        ),
+    if replace_any_once(
+        metal_mod_rs,
+        [("fn metal() -> Option<&'static Metal> {", "pub(crate) fn metal() -> Option<&'static Metal> {")],
+        "pub(crate) fn metal()",
+        dry_run=dry_run,
+    ):
+        changed.append("crates/winmac-gpu/src/metal/mod.rs (pub metal)")
+
+    if replace_any_once(
+        metal_mod_rs,
+        [(
+            "pub(crate) fn hdr_display() -> Option<DisplayArgs> {",
+            (
+                "#[cfg(windows)]\npub(crate) fn layer_hwnd() -> isize { 0 }\n\n"
+                "#[cfg(windows)]\nimpl Metal {\n"
+                "    pub(crate) fn mod_overlay(&self, mut args: bridge::ModOverlayArgs) -> bridge::ModOverlayArgs {\n"
+                "        unsafe { self.bridge.call(Call::ModOverlay, &mut args) };\n"
+                "        args\n"
+                "    }\n"
+                "    pub(crate) fn mod_nui(&self, mut args: bridge::ModNuiArgs) -> bridge::ModNuiArgs {\n"
+                "        unsafe { self.bridge.call(Call::ModNui, &mut args) };\n"
+                "        args\n"
+                "    }\n"
+                "}\n\n"
+                "pub(crate) fn hdr_display() -> Option<DisplayArgs> {"
+            ),
+        )],
         "fn mod_nui(",
-    )
+        dry_run=dry_run,
+    ):
+        changed.append("crates/winmac-gpu/src/metal/mod.rs (mod_nui)")
 
     # 6. Register mod nui in apps/winmac/src/main.rs.
-    replace_once(
-        root / "apps/winmac/src/main.rs",
-        "mod mods;",
-        "mod mods;\n#[cfg(windows)]\nmod nui;",
-        "mod nui;",
-    )
+    if "nui" in features:
+        if replace_any_once(
+            main_rs,
+            [("mod mods;", "mod mods;\n#[cfg(windows)]\nmod nui;")],
+            "mod nui;",
+            dry_run=dry_run,
+        ):
+            changed.append("apps/winmac/src/main.rs")
 
-    # 7. Hook sixm.dll and copied sixm-*.dll modules in apps/winmac/src/mods.rs.
-    mods_rs = root / "apps/winmac/src/mods.rs"
-    replace_once(
-        mods_rs,
-        "#[cfg(windows)]\nfn load_library(path: &Path) -> Result<(), u32> {",
-        (
-            "#[cfg(windows)]\nfn start_sixm_copy_watcher() {\n"
-            "    use std::collections::HashSet;\n"
-            "    use std::ffi::c_void;\n"
-            "    use std::time::{Duration, Instant};\n"
-            "    #[repr(C)]\n    struct ModuleEntry32W {\n"
-            "        dw_size: u32, th32_module_id: u32, th32_process_id: u32, glblcnt_usage: u32, proccnt_usage: u32,\n"
-            "        mod_base_addr: *mut u8, mod_base_size: u32, h_module: *mut c_void, sz_module: [u16; 256], sz_exe_path: [u16; 260],\n"
-            "    }\n"
-            "    const TH32CS_SNAPMODULE: u32 = 0x0000_0008;\n"
-            "    const TH32CS_SNAPMODULE32: u32 = 0x0000_0010;\n"
-            "    const INVALID_HANDLE: *mut c_void = (-1isize) as *mut c_void;\n"
-            "    #[link(name = \"kernel32\")]\n    unsafe extern \"system\" {\n"
-            "        fn GetCurrentProcessId() -> u32;\n"
-            "        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> *mut c_void;\n"
-            "        fn Module32FirstW(snap: *mut c_void, entry: *mut ModuleEntry32W) -> i32;\n"
-            "        fn Module32NextW(snap: *mut c_void, entry: *mut ModuleEntry32W) -> i32;\n"
-            "        fn CloseHandle(handle: *mut c_void) -> i32;\n"
-            "    }\n"
-            "    std::thread::spawn(|| {\n"
-            "        let mut seen: HashSet<usize> = HashSet::new();\n"
-            "        let deadline = Instant::now() + Duration::from_secs(180);\n"
-            "        let pid = unsafe { GetCurrentProcessId() };\n"
-            "        while Instant::now() < deadline {\n"
-            "            let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid) };\n"
-            "            if snap != INVALID_HANDLE && !snap.is_null() {\n"
-            "                let mut entry: ModuleEntry32W = unsafe { std::mem::zeroed() };\n"
-            "                entry.dw_size = std::mem::size_of::<ModuleEntry32W>() as u32;\n"
-            "                let mut ok = unsafe { Module32FirstW(snap, &mut entry) };\n"
-            "                while ok != 0 {\n"
-            "                    let len = entry.sz_module.iter().position(|&c| c == 0).unwrap_or(entry.sz_module.len());\n"
-            "                    let name = String::from_utf16_lossy(&entry.sz_module[..len]).to_ascii_lowercase();\n"
-            "                    let base = entry.h_module as usize;\n"
-            "                    if base != 0 && name.starts_with(\"sixm\") && !name.contains(\"host\") && name.ends_with(\".dll\") && seen.insert(base) {\n"
-            "                        let hooked = crate::nui::install_iat_hooks(entry.h_module);\n"
-            "                        tracing::info!(module = %name, base = format_args!(\"{base:#x}\"), hooked, \"mods: NUI IAT hooks installed on sixm copy\");\n"
-            "                    }\n"
-            "                    ok = unsafe { Module32NextW(snap, &mut entry) };\n"
-            "                }\n"
-            "                unsafe { CloseHandle(snap); }\n"
-            "            }\n"
-            "            std::thread::sleep(Duration::from_millis(100));\n"
-            "        }\n"
-            "    });\n"
-            "}\n\n"
-            "#[cfg(windows)]\nfn load_library(path: &Path) -> Result<(), u32> {"
-        ),
-        "start_sixm_copy_watcher",
-    )
-    replace_once(
-        mods_rs,
-        "    } else {\n        Ok(())\n    }",
-        (
-            "    } else {\n"
-            "        if path.file_name().is_some_and(|n| n.eq_ignore_ascii_case(\"sixm.dll\")) {\n"
-            "            let hooked = crate::nui::install_iat_hooks(handle);\n"
-            "            tracing::info!(path = %path.display(), hooked, \"mods: NUI IAT hooks installed\");\n"
-            "        }\n"
-            "        if path.file_name().is_some_and(|n| n.eq_ignore_ascii_case(\"sixm_host.dll\")) {\n"
-            "            start_sixm_copy_watcher();\n"
-            "        }\n"
-            "        Ok(())\n"
-            "    }"
-        ),
-        "crate::nui::install_iat_hooks(handle)",
-    )
+        # 7. Hook sixm.dll and copied sixm-*.dll modules in apps/winmac/src/mods.rs.
+        if replace_any_once(
+            mods_rs,
+            [(
+                "#[cfg(windows)]\nfn load_library(path: &Path) -> Result<(), u32> {",
+                (
+                    "#[cfg(windows)]\nfn start_sixm_copy_watcher() {\n"
+                    "    use std::collections::HashSet;\n"
+                    "    use std::ffi::c_void;\n"
+                    "    use std::time::{Duration, Instant};\n"
+                    "    #[repr(C)]\n    struct ModuleEntry32W {\n"
+                    "        dw_size: u32, th32_module_id: u32, th32_process_id: u32, glblcnt_usage: u32, proccnt_usage: u32,\n"
+                    "        mod_base_addr: *mut u8, mod_base_size: u32, h_module: *mut c_void, sz_module: [u16; 256], sz_exe_path: [u16; 260],\n"
+                    "    }\n"
+                    "    const TH32CS_SNAPMODULE: u32 = 0x0000_0008;\n"
+                    "    const TH32CS_SNAPMODULE32: u32 = 0x0000_0010;\n"
+                    "    const INVALID_HANDLE: *mut c_void = (-1isize) as *mut c_void;\n"
+                    "    #[link(name = \"kernel32\")]\n    unsafe extern \"system\" {\n"
+                    "        fn GetCurrentProcessId() -> u32;\n"
+                    "        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> *mut c_void;\n"
+                    "        fn Module32FirstW(snap: *mut c_void, entry: *mut ModuleEntry32W) -> i32;\n"
+                    "        fn Module32NextW(snap: *mut c_void, entry: *mut ModuleEntry32W) -> i32;\n"
+                    "        fn CloseHandle(handle: *mut c_void) -> i32;\n"
+                    "    }\n"
+                    "    std::thread::spawn(|| {\n"
+                    "        let mut seen: HashSet<usize> = HashSet::new();\n"
+                    "        let deadline = Instant::now() + Duration::from_secs(180);\n"
+                    "        let pid = unsafe { GetCurrentProcessId() };\n"
+                    "        while Instant::now() < deadline {\n"
+                    "            let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid) };\n"
+                    "            if snap != INVALID_HANDLE && !snap.is_null() {\n"
+                    "                let mut entry: ModuleEntry32W = unsafe { std::mem::zeroed() };\n"
+                    "                entry.dw_size = std::mem::size_of::<ModuleEntry32W>() as u32;\n"
+                    "                let mut ok = unsafe { Module32FirstW(snap, &mut entry) };\n"
+                    "                while ok != 0 {\n"
+                    "                    let len = entry.sz_module.iter().position(|&c| c == 0).unwrap_or(entry.sz_module.len());\n"
+                    "                    let name = String::from_utf16_lossy(&entry.sz_module[..len]).to_ascii_lowercase();\n"
+                    "                    let base = entry.h_module as usize;\n"
+                    "                    if base != 0 && name.starts_with(\"sixm\") && !name.contains(\"host\") && name.ends_with(\".dll\") && seen.insert(base) {\n"
+                    "                        let hooked = crate::nui::install_iat_hooks(entry.h_module);\n"
+                    "                        tracing::info!(module = %name, base = format_args!(\"{base:#x}\"), hooked, \"mods: NUI IAT hooks installed on sixm copy\");\n"
+                    "                    }\n"
+                    "                    ok = unsafe { Module32NextW(snap, &mut entry) };\n"
+                    "                }\n"
+                    "                unsafe { CloseHandle(snap); }\n"
+                    "            }\n"
+                    "            std::thread::sleep(Duration::from_millis(100));\n"
+                    "        }\n"
+                    "    });\n"
+                    "}\n\n"
+                    "#[cfg(windows)]\nfn load_library(path: &Path) -> Result<(), u32> {"
+                ),
+            )],
+            "start_sixm_copy_watcher",
+            dry_run=dry_run,
+        ):
+            changed.append("apps/winmac/src/mods.rs (sixm watcher)")
 
-    # 8. Guard mouse look polling in crates/winmac-hle/src/modules/gameinput.rs while NUI wants cursor.
+        if replace_any_once(
+            mods_rs,
+            [(
+                "    } else {\n        Ok(())\n    }",
+                (
+                    "    } else {\n"
+                    "        if path.file_name().is_some_and(|n| n.eq_ignore_ascii_case(\"sixm.dll\")) {\n"
+                    "            let hooked = crate::nui::install_iat_hooks(handle);\n"
+                    "            tracing::info!(path = %path.display(), hooked, \"mods: NUI IAT hooks installed\");\n"
+                    "        }\n"
+                    "        if path.file_name().is_some_and(|n| n.eq_ignore_ascii_case(\"sixm_host.dll\")) {\n"
+                    "            start_sixm_copy_watcher();\n"
+                    "        }\n"
+                    "        Ok(())\n"
+                    "    }"
+                ),
+            )],
+            "crate::nui::install_iat_hooks(handle)",
+            dry_run=dry_run,
+        ):
+            changed.append("apps/winmac/src/mods.rs (sixm IAT hooks)")
+
+    # 8. Guard mouse look polling while NUI wants cursor.
     gi = root / "crates/winmac-hle/src/modules/gameinput.rs"
     if gi.is_file():
-        replace_once(
+        if replace_any_once(
             gi,
-            "            if !Self::enabled() {\n                return PadState::default();\n            }\n            // Prefer native macOS AppKit relative mouse deltas",
-            (
-                "            if !Self::enabled() {\n"
-                "                return PadState::default();\n"
-                "            }\n"
-                "            if winmac_gpu::mod_bridge::suppresses_mouse() {\n"
-                "                self.wheel = 0;\n"
-                "                self.last_wheel = 0;\n"
-                "                MOUSE_HELD.store(0, Ordering::Relaxed);\n"
-                "                self.reset_velocity();\n"
-                "                crate::modules::title_controls::drop_motion();\n"
-                "                return PadState::default();\n"
-                "            }\n"
-                "            // Prefer native macOS AppKit relative mouse deltas"
-            ),
+            [(
+                "            if !Self::enabled() {\n                return PadState::default();\n            }\n            // Prefer native macOS AppKit relative mouse deltas",
+                (
+                    "            if !Self::enabled() {\n"
+                    "                return PadState::default();\n"
+                    "            }\n"
+                    "            if winmac_gpu::mod_bridge::suppresses_mouse() {\n"
+                    "                self.wheel = 0;\n"
+                    "                self.last_wheel = 0;\n"
+                    "                MOUSE_HELD.store(0, Ordering::Relaxed);\n"
+                    "                self.reset_velocity();\n"
+                    "                crate::modules::title_controls::drop_motion();\n"
+                    "                return PadState::default();\n"
+                    "            }\n"
+                    "            // Prefer native macOS AppKit relative mouse deltas"
+                ),
+            )],
             "winmac_gpu::mod_bridge::suppresses_mouse()",
-        )
-    # 9. Optional: guard F7 first-person toggle so mods (e.g. Kerosene, Homestead) can use F7.
-    if "no_f7_fp" in features and gi.is_file():
-        replace_once(
-            gi,
+            dry_run=dry_run,
+        ):
+            changed.append("crates/winmac-hle/src/modules/gameinput.rs (mouse guard)")
+
+
+def patch_mod_filter(root: Path, dry_run: bool, changed: list[str]) -> None:
+    mods_rs = root / "apps/winmac/src/mods.rs"
+    if replace_any_once(
+        mods_rs,
+        [("pub fn load_mods() {", MOD_FILTER_HELPER + "\npub fn load_mods() {")],
+        "fn should_skip_mod(",
+        dry_run=dry_run,
+    ):
+        changed.append("apps/winmac/src/mods.rs (mod filter helpers)")
+
+    if replace_any_once(
+        mods_rs,
+        [(
+            "    let folders: Vec<Vec<PathBuf>> = dirs\n"
+            "        .iter()\n"
+            "        .filter_map(|dir| {\n"
+            "            let entries = std::fs::read_dir(dir).ok()?;\n"
+            "            let mut files = Vec::new();\n"
+            "            for entry in entries.flatten() {\n"
+            "                let path = entry.path();\n"
+            "                if path.is_file() && (has_ext(&path, \"dll\") || has_ext(&path, \"asi\")) {\n"
+            "                    files.push(path);\n"
+            "                }\n"
+            "            }\n"
+            "            Some(files)\n"
+            "        })\n"
+            "        .collect();",
+            "    let (skip_all, skip_names) = skip_list_from_env();\n"
+            "    let online_only = online_only_from_env();\n"
+            "    let folders: Vec<Vec<PathBuf>> = dirs\n"
+            "        .iter()\n"
+            "        .filter_map(|dir| {\n"
+            "            let disabled = disabled_in_loadorder(dir);\n"
+            "            let entries = std::fs::read_dir(dir).ok()?;\n"
+            "            let mut files = Vec::new();\n"
+            "            for entry in entries.flatten() {\n"
+            "                let path = entry.path();\n"
+            "                if path.is_file() && (has_ext(&path, \"dll\") || has_ext(&path, \"asi\")) {\n"
+            "                    if should_skip_mod(&path, skip_all, &skip_names, online_only, &disabled) {\n"
+            "                        tracing::info!(path = %path.display(), online_only, \"mods: skipped by filter\");\n"
+            "                        continue;\n"
+            "                    }\n"
+            "                    files.push(path);\n"
+            "                }\n"
+            "            }\n"
+            "            Some(files)\n"
+            "        })\n"
+            "        .collect();",
+        )],
+        "should_skip_mod(&path,",
+        dry_run=dry_run,
+    ):
+        changed.append("apps/winmac/src/mods.rs (WINMAC_MODS_SKIP / WINMAC_MODS_ONLINE_ONLY)")
+
+
+def patch_no_f7_fp(root: Path, dry_run: bool, changed: list[str]) -> None:
+    gi = root / "crates/winmac-hle/src/modules/gameinput.rs"
+    if not gi.is_file():
+        raise RuntimeError(f"Expected file not found: {gi}")
+    if replace_any_once(
+        gi,
+        [(
             "            // F7 (VK_F7 = 0x76) toggles first-person camera view on press.\n"
             "            static F7_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);\n"
             "            let f7 = keys.iter().any(|k| k.virtual_key == 0x76);\n"
@@ -316,9 +544,46 @@ def main() -> int:
                 "                }\n"
                 "            }"
             ),
-            "WINMAC_NO_F7_FP",
-        )
-    print(f"Patched WinMac NUI bridge in {root}")
+        )],
+        "WINMAC_NO_F7_FP",
+        dry_run=dry_run,
+    ):
+        changed.append("crates/winmac-hle/src/modules/gameinput.rs (WINMAC_NO_F7_FP)")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Apply WinMac NUI/mod-filter/pause-menu/F7 patches.")
+    parser.add_argument("root", help="Path to the user's WinMac checkout")
+    parser.add_argument("--features", default="nui,mod_filter,pause_menu", help="Comma-separated feature list")
+    parser.add_argument("--dry-run", action="store_true", help="Verify anchors without modifying files")
+    args = parser.parse_args()
+
+    root = Path(args.root).resolve()
+    here = Path(__file__).resolve().parent
+    features = {f.strip() for f in args.features.split(",") if f.strip()}
+
+    if not (root / "tools/macos/metal-bridge.sh").is_file():
+        print(f"Not a valid WinMac checkout (missing tools/macos/metal-bridge.sh): {root}", file=sys.stderr)
+        return 1
+
+    changed: list[str] = []
+    try:
+        if ("nui" in features) or ("pause_menu" in features):
+            patch_bridge_and_nui(root, here, features, args.dry_run, changed)
+        if "mod_filter" in features:
+            patch_mod_filter(root, args.dry_run, changed)
+        if "no_f7_fp" in features:
+            patch_no_f7_fp(root, args.dry_run, changed)
+    except Exception as exc:
+        print(f"Patch error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.dry_run:
+        print(f"Dry-run OK for {root} ({len(changed)} step(s) would apply)")
+    elif changed:
+        print(f"Patched WinMac ({len(changed)} step(s)) in {root}")
+    else:
+        print(f"Already up to date in {root}")
     return 0
 
 

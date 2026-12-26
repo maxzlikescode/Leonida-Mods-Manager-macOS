@@ -35,7 +35,16 @@ private struct BinaryKeyHint: Identifiable, Sendable {
 }
 
 struct KeybindsView: View {
+    private enum Scope: String, CaseIterable, Identifiable {
+        case all = "All"
+        case loader = "Loader & Online"
+        case configs = "Mod Configs"
+        case hints = "Binary Hints"
+        var id: String { rawValue }
+    }
+
     @ObservedObject var store: ModStore
+    @State private var scope: Scope = .all
     @State private var external: [ExternalKeybind] = []
     @State private var binaryHints: [BinaryKeyHint] = []
     @State private var scanning = false
@@ -86,20 +95,12 @@ struct KeybindsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Keybinds")
-                            .font(.title2.weight(.bold))
-                        Text("Deep-scans `.ini`, `.cfg`, `.json`, `.toml`, `.lua`/`.luau` scripts, and `.asi`/`.dll` plugins inside `mods/`.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text("This feature is experimental and can corrupt mod config or script files.")
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
-                    }
-                    Spacer()
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader(
+                "Keybinds",
+                subtitle: "Scans .ini, .cfg, .json, .toml, scripts, and plugin binaries inside mods/."
+            ) {
+                HStack(spacing: 8) {
                     if scanning {
                         ProgressView().controlSize(.small)
                     }
@@ -112,134 +113,175 @@ struct KeybindsView: View {
                         .controlSize(.small)
                         .disabled(scanning)
                 }
+            }
 
-                TextField("Filter by mod, action, file, or key…", text: $searchText)
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.small)
+            VStack(alignment: .leading, spacing: 12) {
+                InlineNotice("Experimental feature — editing detected mod configs or scripts may corrupt those files.", tone: .warning)
 
                 if !conflicts.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
-                            Text("\(conflicts.count) keybind conflict\(conflicts.count == 1 ? "" : "s") detected")
-                                .font(.subheadline.weight(.semibold))
+                    InlineNotice(conflicts.joined(separator: "  ·  "), tone: .warning)
+                }
+
+                // Scope tabs + filter bar
+                HStack(spacing: 10) {
+                    Picker("Scope", selection: Binding(
+                        get: { scope },
+                        set: { next in
+                            withAnimation(.easeOut(duration: 0.14)) { scope = next }
                         }
-                        ForEach(conflicts, id: \.self) { line in
-                            Text("• \(line)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                    )) {
+                        ForEach(Scope.allCases) { item in
+                            Text(item.rawValue).tag(item)
                         }
                     }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.orange.opacity(0.12)))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.orange.opacity(0.32), lineWidth: 1))
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .controlSize(.small)
+
+                    TextField("Filter by mod, action, file, or key…", text: $searchText)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
                 }
 
-                // Built-in loader hotkeys
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Mod Loader & Online").font(.headline)
-                    loaderKeyRow("Mod Status HUD (global overlay)", selection: $store.keybinds.modsHudKey)
-                    Divider()
-                    loaderKeyRow("Online / SixM Menu", selection: $store.keybinds.sixmMenuKey)
-                    Divider()
-                    loaderKeyRow("Online / SixM Console", selection: $store.keybinds.sixmConsoleKey)
-                }
-                .padding(14)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.cardFill))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
-
-                // Auto-discovered keybinds grouped by mod
-                let indices = filteredExternalIndices
-                if !indices.isEmpty {
-                    let grouped = Dictionary(grouping: indices, by: { external[$0].modName })
-                    ForEach(grouped.keys.sorted(), id: \.self) { modName in
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Text(modName).font(.headline)
-                                Spacer()
-                                if let first = grouped[modName]?.first {
-                                    Text(external[first].sourceLabel)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        // Built-in loader hotkeys
+                        if scope == .all || scope == .loader {
+                            SectionSurface(title: "Mod Loader & Online", systemImage: "keyboard") {
+                                VStack(spacing: 8) {
+                                    loaderKeyRow("Mod Status HUD (global overlay)", selection: $store.keybinds.modsHudKey)
+                                    Divider().opacity(0.55)
+                                    loaderKeyRow("Online / SixM Menu", selection: $store.keybinds.sixmMenuKey)
+                                    Divider().opacity(0.55)
+                                    loaderKeyRow("Online / SixM Console", selection: $store.keybinds.sixmConsoleKey)
                                 }
                             }
-                            let groupIdx = grouped[modName] ?? []
-                            ForEach(Array(groupIdx.enumerated()), id: \.element) { pos, idx in
-                                if pos > 0 { Divider() }
-                                HStack {
-                                    Text(external[idx].action)
-                                        .font(.body)
-                                    Spacer()
-                                    if external[idx].isEditable {
-                                        Picker("", selection: $external[idx].value) {
-                                            ForEach(optionsIncluding(external[idx].value), id: \.self) { opt in
-                                                Text(opt).tag(opt)
+                        }
+
+                        // Unified dense table for auto-discovered keybinds
+                        if scope == .all || scope == .configs {
+                            let indices = filteredExternalIndices
+                            if !indices.isEmpty {
+                                VStack(spacing: 0) {
+                                    HStack(spacing: 10) {
+                                        Text("MOD / ACTION")
+                                        Spacer()
+                                        Text("SOURCE")
+                                            .frame(width: 190, alignment: .leading)
+                                        Text("BINDING")
+                                            .frame(width: 136, alignment: .trailing)
+                                    }
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    Divider().opacity(0.6)
+
+                                    ForEach(Array(indices.enumerated()), id: \.element) { pos, idx in
+                                        if pos > 0 { Divider().opacity(0.45).padding(.leading, 14) }
+                                        HStack(spacing: 10) {
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(external[idx].action)
+                                                    .font(.subheadline.weight(.medium))
+                                                    .lineLimit(1)
+                                                Text(external[idx].modName)
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
+                                            Text(external[idx].sourceLabel)
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(.tertiary)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                                .frame(width: 190, alignment: .leading)
+                                            Group {
+                                                if external[idx].isEditable {
+                                                    Picker("", selection: $external[idx].value) {
+                                                        ForEach(optionsIncluding(external[idx].value), id: \.self) { opt in
+                                                            Text(opt).tag(opt)
+                                                        }
+                                                    }
+                                                    .labelsHidden()
+                                                    .controlSize(.small)
+                                                    .frame(width: 136)
+                                                } else {
+                                                    HStack {
+                                                        Spacer()
+                                                        StatusBadge(text: external[idx].value)
+                                                    }
+                                                    .frame(width: 136)
+                                                }
                                             }
                                         }
-                                        .labelsHidden()
-                                        .frame(width: 150)
-                                        .controlSize(.small)
-                                    } else {
-                                        Text(external[idx].value)
-                                            .font(.caption.weight(.semibold).monospaced())
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 3)
-                                            .background(Capsule().fill(Color.primary.opacity(0.08)))
-                                            .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 7)
+                                        .modifier(SubtleHoverRow())
                                     }
                                 }
+                                .background(Theme.cardFill)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+                            } else if !scanning {
+                                EmptyStatePanel(
+                                    icon: "keyboard",
+                                    title: external.isEmpty ? "No mod keybind configs found" : "No keybinds match your filter",
+                                    message: external.isEmpty
+                                        ? "Install a mod with an .ini, .cfg, or script keybind file and click Rescan."
+                                        : "Try clearing the filter text above.",
+                                    minHeight: 140
+                                )
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
                             }
                         }
-                        .padding(14)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.cardFill))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
-                    }
-                } else if !scanning {
-                    Text(external.isEmpty ? "No mod keybind configs found in your `mods/` folder." : "No keybinds match your filter.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.cardFill))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
-                }
 
-                // Read-only DLL/ASI binary hint inspector
-                if !binaryHints.isEmpty && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            Text("Binary Plugin Key Hints (scanned up to 16 MB — read-only)")
-                                .font(.headline)
-                        }
-                        ForEach(binaryHints) { hint in
-                            HStack {
-                                Text(hint.modName).font(.callout.weight(.medium))
-                                Spacer()
-                                Text(hint.hints)
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                        // Read-only DLL/ASI binary hint inspector
+                        if scope == .all || scope == .hints {
+                            if !binaryHints.isEmpty {
+                                VStack(spacing: 0) {
+                                    HStack {
+                                        Text("PLUGIN BINARY")
+                                        Spacer()
+                                        Text("DETECTED KEY TOKENS (READ-ONLY)")
+                                    }
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    Divider().opacity(0.6)
+
+                                    ForEach(Array(binaryHints.enumerated()), id: \.element.id) { idx, hint in
+                                        if idx > 0 { Divider().opacity(0.45).padding(.leading, 14) }
+                                        HStack {
+                                            Text(hint.modName).font(.subheadline.weight(.medium))
+                                            Spacer()
+                                            Text(hint.hints)
+                                                .font(.caption.monospaced())
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 8)
+                                        .modifier(SubtleHoverRow())
+                                    }
+                                }
+                                .background(Theme.cardFill)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+                            } else if scope == .hints && !scanning {
+                                EmptyStatePanel(icon: "magnifyingglass", title: "No binary hints found", message: "Enabled plugins with detectable key constants appear here.", minHeight: 140)
+                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
+                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
                             }
                         }
                     }
-                    .padding(14)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.cardFill))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
-                }
-
-                if !statusMessage.isEmpty {
-                    Text(statusMessage)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(statusMessage.hasPrefix("Failed") ? Color.orange : Theme.accent)
                 }
 
                 HStack {
-                    Button("Reset Loader Keys to Default") {
+                    Button("Reset Loader Keys") {
                         store.keybinds = ModKeybindConfig()
                         store.saveKeybinds()
                         ModHUD.shared.updateHudKey(store.keybinds.modsHudKey)
@@ -247,9 +289,13 @@ struct KeybindsView: View {
                     }
                     .controlSize(.small)
                     Spacer()
-                    Text("Mac tip: press Fn + F-key unless standard function keys are enabled.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    if !statusMessage.isEmpty {
+                        InlineStatusText(message: statusMessage, isWarning: statusMessage.hasPrefix("Failed"))
+                    } else {
+                        Text("Mac tip: press Fn + F-key unless standard function keys are enabled.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             .padding(24)

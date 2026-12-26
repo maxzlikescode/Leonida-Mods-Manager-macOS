@@ -3,8 +3,19 @@ import SwiftUI
 
 /// The RPC tab: what your Discord card looks like, and what goes on it.
 struct RPCView: View {
+    private enum RPCSection: String, CaseIterable, Identifiable {
+        case setup = "Setup"
+        case story = "Story"
+        case world = "World"
+        case radio = "Radio"
+        case card = "Card"
+        var id: String { rawValue }
+    }
+
     @ObservedObject var store: ModStore
     @ObservedObject var rpc: RichPresence
+    @ObservedObject private var themeManager = ThemeManager.shared
+    @State private var section: RPCSection = .setup
     @State private var scriptState: (url: URL, enabled: Bool)?
     @State private var scriptMessage = ""
 
@@ -23,32 +34,139 @@ struct RPCView: View {
     ]
 
     var body: some View {
-        HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Discord RPC").font(.title2.bold())
-                Toggle("Show my game on Discord", isOn: $rpc.enabled).toggleStyle(.switch)
-                preview
-                if !rpc.live {
-                    Picker("Sample", selection: $rpc.scene) {
-                        Text("Driving").tag("driving")
-                        Text("On foot").tag("on_foot")
-                        Text("Mission").tag("mission")
-                        Text("Radio").tag("radio")
-                        Text("Menu").tag("menu")
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader(
+                "Discord RPC",
+                subtitle: rpc.live ? "Live from your game · \(rpc.discordStatus)" : "Sample preview · \(rpc.discordStatus)"
+            ) {
+                Toggle("Show on Discord", isOn: $rpc.enabled)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+
+            HStack(alignment: .top, spacing: 16) {
+                // Left column: sticky live Discord preview + quick presets + scene selector
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("LIVE PREVIEW")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+
+                    preview
+
+                    if !rpc.live {
+                        HStack(spacing: 8) {
+                            Text("Scene")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Picker("Sample Scene", selection: $rpc.scene) {
+                                Text("Driving").tag("driving")
+                                Text("On foot").tag("on_foot")
+                                Text("Mission").tag("mission")
+                                Text("Radio").tag("radio")
+                                Text("Menu").tag("menu")
+                            }
+                            .labelsHidden()
+                            .controlSize(.small)
+                        }
+                    }
+
+                    // Compact quick presets right under preview so changes are visible instantly
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("QUICK PRESETS")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                        HStack(spacing: 6) {
+                            ForEach(["default", "minimal", "max", "streamer"], id: \.self) { name in
+                                Button(name.capitalized) {
+                                    withAnimation(.easeOut(duration: 0.14)) { rpc.apply(preset: name) }
+                                }
+                                .controlSize(.small)
+                                .frame(maxWidth: .infinity)
+                            }
+                        }
+                        HStack {
+                            Button("Reset Settings") {
+                                withAnimation(.easeOut(duration: 0.14)) { rpc.settings = [:] }
+                            }
+                            .buttonStyle(.link)
+                            .font(.caption2)
+                            Spacer()
+                            if rpc.live {
+                                StatusBadge(text: "Live Telemetry", color: .green)
+                            } else {
+                                StatusBadge(text: "Sample Data", color: .secondary)
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+
+                    ForEach(warnings, id: \.self) { msg in
+                        InlineNotice(msg, tone: .warning)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    Text("Based on earlier GPL-3.0-or-later Rich Presence sources.")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(width: 318)
+
+                // Right column: tabbed configurator (eliminates giant vertical Form scroll)
+                VStack(alignment: .leading, spacing: 12) {
+                    Picker("Section", selection: Binding(
+                        get: { section },
+                        set: { next in
+                            withAnimation(.easeOut(duration: 0.14)) { section = next }
+                        }
+                    )) {
+                        ForEach(RPCSection.allCases) { item in
+                            Text(item.rawValue).tag(item)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+
+                    ScrollView {
+                        Group {
+                            switch section {
+                            case .setup:
+                                rpcSetupPane.transition(.opacity)
+                            case .story:
+                                rpcToggleGrid(groupTitle: "Story Fields", items: groups[0].1).transition(.opacity)
+                            case .world:
+                                rpcToggleGrid(groupTitle: "World & Telemetry", items: groups[1].1).transition(.opacity)
+                            case .radio:
+                                rpcToggleGrid(groupTitle: "Radio & Music", items: groups[2].1).transition(.opacity)
+                            case .card:
+                                rpcToggleGrid(groupTitle: "Discord Card Appearance", items: groups[3].1).transition(.opacity)
+                            }
+                        }
                     }
                 }
-                Text(rpc.live ? "Live from your game. \(rpc.discordStatus)." : "Sample preview. \(rpc.discordStatus).")
-                    .font(.caption).foregroundStyle(.secondary)
-                ForEach(warnings, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
-                Spacer()
-                Text("Based on GTA VI Rich Presence by michaelpopi1 (GPL-3.0).")
-                    .font(.caption2).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(width: 330)
+            .padding(24)
+        }
+        .onAppear(perform: refreshScriptState)
+        .onChange(of: rpc.enabled) {
+            if rpc.enabled { ScriptFiles.parkIfMultiplayer(store, joining: false); store.refresh() }
+            refreshScriptState()
+            redraw()
+        }
+        .onChange(of: rpc.scene) { redraw() }
+        .onChange(of: rpc.preferInGame) { redraw() }
+        .onChange(of: rpc.settings as NSDictionary) { redraw() }
+    }
 
-            Form {
-                Section("Game Script") {
-                    if let mods = store.modsDir {
+    private var rpcSetupPane: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionSurface(title: "Game Script", systemImage: "scroll") {
+                if let mods = store.modsDir {
+                    VStack(alignment: .leading, spacing: 10) {
                         Toggle("Enable Discord RPC script (discord_rpc.lua)", isOn: Binding(
                             get: { scriptState?.enabled == true },
                             set: { on in
@@ -63,10 +181,18 @@ struct RPCView: View {
                                 store.refresh()
                             }
                         ))
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+
                         HStack {
-                            Text(scriptStatusText)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(scriptState?.enabled == true ? Color.green : (scriptState == nil ? Color.secondary : Color.orange))
+                                    .frame(width: 7, height: 7)
+                                Text(scriptStatusText)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                             Spacer()
                             if scriptState == nil {
                                 Button("Install Script") {
@@ -75,60 +201,97 @@ struct RPCView: View {
                                     refreshScriptState()
                                     store.refresh()
                                 }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
                             } else if let url = scriptState?.url {
                                 Button("Reveal in Finder") {
                                     NSWorkspace.shared.activateFileViewerSelecting([url])
                                 }
+                                .controlSize(.small)
                             }
                         }
                         if !scriptMessage.isEmpty {
-                            Text(scriptMessage).font(.caption).foregroundStyle(.orange)
-                        }
-                    } else {
-                        Text("Choose your game folder first to manage the Discord RPC script.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Section("Presets") {
-                    HStack {
-                        ForEach(["default", "minimal", "max", "streamer"], id: \.self) { name in
-                            Button(name.capitalized) { rpc.apply(preset: name) }
-                        }
-                        Button("Reset") { rpc.settings = [:] }
-                    }
-                    Toggle("Let the in-game menu override these", isOn: $rpc.preferInGame)
-                    Picker("Main picture", selection: number("icon_option")) {
-                        ForEach(Array(["Full Logo", "VI Logo", "Cover Art", "Mono VI", "Region Postcards"].enumerated()), id: \.offset) {
-                            Text($0.element).tag($0.offset + 1)
+                            InlineNotice(scriptMessage, tone: .warning)
                         }
                     }
-                    Picker("Song button opens", selection: number("song_button_service")) {
-                        ForEach(Array(["Spotify", "YouTube Music", "Apple Music", "YouTube", "SoundCloud"].enumerated()), id: \.offset) {
-                            Text($0.element).tag($0.offset + 1)
-                        }
-                    }
-                }
-                ForEach(groups, id: \.0) { group in
-                    Section(group.0) {
-                        ForEach(group.1, id: \.0) { item in
-                            Toggle(item.1, isOn: Binding(get: { rpc.isOn(item.0) }, set: { rpc.settings[item.0] = $0 }))
-                        }
-                    }
+                } else {
+                    Text("Choose your game folder first to manage the Discord RPC script.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
-            .formStyle(.grouped)
+
+            SectionSurface(title: "Card Artwork & Links", systemImage: "photo") {
+                VStack(spacing: 12) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Main picture").font(.subheadline.weight(.medium))
+                            Text("Default artwork shown on your Discord profile.").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Picker("", selection: number("icon_option")) {
+                            ForEach(Array(["Full Logo", "VI Logo", "Cover Art", "Mono VI", "Region Postcards"].enumerated()), id: \.offset) {
+                                Text($0.element).tag($0.offset + 1)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 170)
+                        .controlSize(.small)
+                    }
+                    Divider().opacity(0.6)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Song button opens").font(.subheadline.weight(.medium))
+                            Text("Target streaming service when listening to the radio.").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Picker("", selection: number("song_button_service")) {
+                            ForEach(Array(["Spotify", "YouTube Music", "Apple Music", "YouTube", "SoundCloud"].enumerated()), id: \.offset) {
+                                Text($0.element).tag($0.offset + 1)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 170)
+                        .controlSize(.small)
+                    }
+                    Divider().opacity(0.6)
+                    Toggle("Let the in-game menu override these settings", isOn: $rpc.preferInGame)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+            }
         }
-        .padding(20)
-        .onAppear(perform: refreshScriptState)
-        .onChange(of: rpc.enabled) {
-            if rpc.enabled { ScriptFiles.parkIfMultiplayer(store, joining: false); store.refresh() }
-            refreshScriptState()
-            redraw()
+    }
+
+    private func rpcToggleGrid(groupTitle: String, items: [(String, String)]) -> some View {
+        SectionSurface(title: groupTitle) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(items, id: \.0) { item in
+                    let on = rpc.isOn(item.0)
+                    HStack(spacing: 8) {
+                        Text(item.1)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(on ? .primary : .secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Toggle(item.1, isOn: Binding(get: { rpc.isOn(item.0) }, set: { rpc.settings[item.0] = $0 }))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(on ? Theme.accent.opacity(0.08) : Color.primary.opacity(0.03))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(on ? Theme.accent.opacity(0.28) : Theme.border, lineWidth: 0.75)
+                    )
+                }
+            }
         }
-        .onChange(of: rpc.scene) { redraw() }
-        .onChange(of: rpc.preferInGame) { redraw() }
-        .onChange(of: rpc.settings as NSDictionary) { redraw() }
     }
 
     private func refreshScriptState() {

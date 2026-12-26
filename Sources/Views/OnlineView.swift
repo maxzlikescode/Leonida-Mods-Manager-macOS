@@ -231,7 +231,9 @@ struct OnlineView: View {
     @ObservedObject var store: ModStore
     @AppStorage("sixmDataDir") private var customDataDir = ""
     @AppStorage("onlineUsername") private var onlineUsername = ""
+    @AppStorage("onlineRulesAccepted") private var onlineRulesAccepted = false
     @State private var showUsernamePrompt = false
+    @State private var showRulesSheet = false
     @State private var draftUsername = ""
     @State private var servers: [OnlineServer] = []
     @State private var pings: [String: Int] = [:]
@@ -245,9 +247,6 @@ struct OnlineView: View {
     @State private var loading = false
     @State private var installing = false
     @State private var error: String?
-    @State private var pendingJoin: (server: OnlineServer?, address: String, fingerprint: String, mode: String)?
-    @State private var rulesCountdown = 5
-    @State private var rulesTimer: Timer?
     @State private var address = ""
     @State private var fingerprint = ""
     @State private var showDirect = false
@@ -308,121 +307,210 @@ struct OnlineView: View {
         }
     }
 
-    private var cannotJoin: Bool { !installed || store.isLaunching || store.gameRunning }
+    private var cannotJoin: Bool { !installed || !onlineRulesAccepted || store.isLaunching || store.gameRunning }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Online").font(.title2.weight(.bold))
-                Spacer()
-                Button(onlineUsername.isEmpty ? "Set Username…" : "User: \(onlineUsername)") {
-                    draftUsername = onlineUsername
-                    showUsernamePrompt = true
-                }
-                .controlSize(.small)
-                Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }
-                    .help("Refresh server list")
-                    .disabled(loading)
-            }
-
-            if !installed {
-                HStack {
-                    Text("FasterMP multiplayer is not installed or is turned off.")
-                    Spacer()
-                    if installing { ProgressView().controlSize(.small) }
-                    Button("Install FasterMP") { Task { await install() } }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(installing || store.modsDir == nil || store.isLaunching || store.gameRunning)
-                }
-                .padding(12)
-                .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: 10))
-            }
-
-            TextField("Search servers, tags, location, or language…", text: $search)
-                .textFieldStyle(.roundedBorder)
-
-            // Region / Language / Location / Ping / Sort filter bar
-            HStack(spacing: 8) {
-                Picker("Region", selection: $regionFilter) {
-                    ForEach(availableRegions, id: \.self) { Text($0 == "All" ? "Region: All" : $0).tag($0) }
-                }
-                .labelsHidden()
-                .controlSize(.small)
-
-                Picker("Language", selection: $languageFilter) {
-                    ForEach(availableLanguages, id: \.self) { Text($0 == "All" ? "Language: All" : $0).tag($0) }
-                }
-                .labelsHidden()
-                .controlSize(.small)
-
-                Picker("Location", selection: $locationFilter) {
-                    ForEach(availableLocations, id: \.self) { Text($0 == "All" ? "Location: All" : $0).tag($0) }
-                }
-                .labelsHidden()
-                .controlSize(.small)
-
-                Picker("Ping", selection: $maxPingFilter) {
-                    Text("Ping: Any").tag(0)
-                    Text("< 80 ms").tag(80)
-                    Text("< 150 ms").tag(150)
-                    Text("< 250 ms").tag(250)
-                }
-                .labelsHidden()
-                .controlSize(.small)
-
-                Picker("Sort", selection: $sortMode) {
-                    ForEach(OnlineSort.allCases) { Text("Sort: \($0.rawValue)").tag($0) }
-                }
-                .labelsHidden()
-                .controlSize(.small)
-
-                Spacer(minLength: 0)
-
-                if pinging {
-                    ProgressView().controlSize(.mini)
-                }
-                if hasActiveFilters {
-                    Button("Clear") {
-                        search = ""
-                        regionFilter = "All"
-                        languageFilter = "All"
-                        locationFilter = "All"
-                        maxPingFilter = 0
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader(
+                "Online",
+                subtitle: servers.isEmpty ? "Browse and join FasterMP servers." : "\(shown.count) of \(servers.count) servers shown"
+            ) {
+                HStack(spacing: 8) {
+                    Button("Server Rules") { showRulesSheet = true }
+                        .controlSize(.small)
+                    Button(onlineUsername.isEmpty ? "Set Username…" : "User: \(onlineUsername)") {
+                        draftUsername = onlineUsername
+                        showUsernamePrompt = true
                     }
                     .controlSize(.small)
+                    Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }
+                        .help("Refresh server list")
+                        .controlSize(.small)
+                        .disabled(loading)
                 }
             }
 
-            if let error {
-                Text(error).font(.callout).foregroundStyle(.orange).textSelection(.enabled)
-            }
-
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(shown) { server in
-                        row(server)
-                        Divider().padding(.leading, 12)
+            VStack(alignment: .leading, spacing: 12) {
+                if !onlineRulesAccepted {
+                    InlineNotice("You must accept the Online Server Rules before joining any server.", tone: .warning, icon: "shield.checkered") {
+                        Button("Review Rules") { showRulesSheet = true }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
                     }
                 }
-            }
-            .background(Theme.cardFill)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay {
-                if loading { ProgressView() }
-                else if shown.isEmpty { Text("No servers found.").foregroundStyle(.secondary) }
-            }
 
-            Button("Direct Connect and Advanced…") {
-                error = nil
-                showDirect = true
-            }
+                if !installed {
+                    InlineNotice("FasterMP multiplayer is not installed or is turned off.", tone: .info, icon: "network") {
+                        HStack(spacing: 8) {
+                            if installing { ProgressView().controlSize(.small) }
+                            Button("Install FasterMP") { Task { await install() } }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled(installing || store.modsDir == nil || store.isLaunching || store.gameRunning)
+                        }
+                    }
+                }
 
-            Text("Only join servers you trust. Press F8 in game (Fn+F8 on most Mac keyboards) for the FasterMP menu.")
-                .font(.caption).foregroundStyle(.secondary)
+                // Two-pane browser: Server Table (left) + Filter Rail (right)
+                HStack(alignment: .top, spacing: 14) {
+                    VStack(spacing: 0) {
+                        // Table column header
+                        HStack(spacing: 10) {
+                            Text("SERVER")
+                            Spacer()
+                            Text("MODE")
+                                .frame(width: 72, alignment: .trailing)
+                            Text("PING")
+                                .frame(width: 64, alignment: .trailing)
+                            Text("PLAYERS")
+                                .frame(width: 82, alignment: .trailing)
+                            Text("")
+                                .frame(width: 52)
+                        }
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        Divider().opacity(0.6)
+
+                        ScrollView {
+                            LazyVStack(spacing: 0) {
+                                ForEach(Array(shown.enumerated()), id: \.element.id) { idx, server in
+                                    if idx > 0 {
+                                        Divider().opacity(0.55).padding(.leading, 14)
+                                    }
+                                    row(server)
+                                        .modifier(SubtleHoverRow())
+                                }
+                            }
+                        }
+                        .overlay {
+                            if loading {
+                                ProgressView("Loading servers…")
+                                    .controlSize(.small)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            } else if shown.isEmpty {
+                                EmptyStatePanel(
+                                    icon: "globe",
+                                    title: servers.isEmpty ? "No servers available" : "No servers match your filters",
+                                    message: servers.isEmpty
+                                        ? "Refresh the list or use Direct Connect in the sidebar."
+                                        : "Clear one or more filters on the right to see more servers."
+                                )
+                            }
+                        }
+                    }
+                    .background(Theme.cardFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+
+                    // Right Filter Rail
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("FILTERS")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                            Spacer()
+                            if hasActiveFilters {
+                                Button("Reset") {
+                                    withAnimation(.easeOut(duration: 0.14)) {
+                                        search = ""
+                                        regionFilter = "All"
+                                        languageFilter = "All"
+                                        locationFilter = "All"
+                                        maxPingFilter = 0
+                                    }
+                                }
+                                .buttonStyle(.link)
+                                .controlSize(.small)
+                                .font(.caption2)
+                            }
+                        }
+
+                        TextField("Search name or tag…", text: $search)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+
+                        filterPicker("Region", selection: $regionFilter, items: availableRegions)
+                        filterPicker("Language", selection: $languageFilter, items: availableLanguages)
+                        filterPicker("Location", selection: $locationFilter, items: availableLocations)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Max Ping").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                            Picker("", selection: $maxPingFilter) {
+                                Text("Any").tag(0)
+                                Text("< 80 ms").tag(80)
+                                Text("< 150 ms").tag(150)
+                                Text("< 250 ms").tag(250)
+                            }
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .frame(maxWidth: .infinity)
+                        }
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Sort By").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                            Picker("", selection: $sortMode) {
+                                ForEach(OnlineSort.allCases) { Text($0.rawValue).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .controlSize(.small)
+                        }
+
+                        Divider().opacity(0.6)
+
+                        // Live summary
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Text("Players shown")
+                                    .font(.caption2).foregroundStyle(.secondary)
+                                Spacer()
+                                Text("\(shown.reduce(0) { $0 + $1.count })")
+                                    .font(.caption2.weight(.bold).monospacedDigit())
+                            }
+                            HStack {
+                                Text("Pinged")
+                                    .font(.caption2).foregroundStyle(.secondary)
+                                Spacer()
+                                HStack(spacing: 4) {
+                                    if pinging { ProgressView().controlSize(.mini) }
+                                    Text("\(pings.count)/\(servers.count)")
+                                        .font(.caption2.weight(.semibold).monospacedDigit())
+                                }
+                            }
+                        }
+
+                        Spacer(minLength: 0)
+
+                        Button {
+                            error = nil
+                            showDirect = true
+                        } label: {
+                            Label("Direct Connect…", systemImage: "link")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .controlSize(.small)
+
+                        Text("Fn+F8 opens FasterMP in game.")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(14)
+                    .frame(width: 214)
+                    .background(Theme.cardFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+                }
+                .frame(maxHeight: .infinity)
+            }
+            .padding(24)
         }
-        .padding(24)
         .task {
-            if onlineUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !onlineRulesAccepted {
+                showRulesSheet = true
+            } else if onlineUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 draftUsername = ""
                 showUsernamePrompt = true
             }
@@ -430,7 +518,7 @@ struct OnlineView: View {
         }
         .sheet(isPresented: $showDirect) { directSheet }
         .sheet(isPresented: $showUsernamePrompt) { usernameSheet }
-        .sheet(isPresented: Binding(get: { pendingJoin != nil }, set: { if !$0 { cancelPendingJoin() } })) {
+        .sheet(isPresented: $showRulesSheet) {
             onlineRulesSheet
         }
     }
@@ -441,70 +529,81 @@ struct OnlineView: View {
                 Image(systemName: "shield.checkered")
                     .font(.title2)
                     .foregroundStyle(Theme.accent)
-                Text("Online Rules Agreement").font(.headline)
+                Text("Online Server Rules")
+                    .font(.title3.weight(.bold))
             }
-            Text("Please follow by the rules, be kind, be respectful, don't use cheats.")
-                .font(.body.weight(.medium))
+            Text("All users must comply with the following rules before joining an online server. These requirements are mandatory and apply to every player.")
+                .font(.callout.weight(.medium))
                 .fixedSize(horizontal: false, vertical: true)
-            Text("All of your personal mods are automatically disabled for online sessions (without moving or deleting your files).")
+
+            VStack(alignment: .leading, spacing: 8) {
+                ruleBullet("You must follow the server rules at all times.")
+                ruleBullet("Cheating, exploiting, or manipulating gameplay for an unfair advantage is prohibited.")
+                ruleBullet("You must disable all incompatible modifications before joining an online server.")
+                ruleBullet("Attempts to bypass online restrictions may result in access being denied.")
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border, lineWidth: 0.75))
+
+            Text("Incompatible Story Mode modifications are automatically isolated before entering Online Mode and restored after the online session exits.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+
             Divider()
             HStack {
                 Spacer()
-                Button("Cancel") { cancelPendingJoin() }
-                    .keyboardShortcut(.cancelAction)
-                Button(rulesCountdown > 0 ? "I Agree (\(rulesCountdown)s)" : "I Agree & Join") {
-                    confirmPendingJoin()
+                if !onlineRulesAccepted {
+                    Button("Decline") { showRulesSheet = false }
+                        .keyboardShortcut(.cancelAction)
+                    Button("I Accept") {
+                        onlineRulesAccepted = true
+                        showRulesSheet = false
+                        if onlineUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            draftUsername = ""
+                            showUsernamePrompt = true
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Close") { showRulesSheet = false }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(rulesCountdown > 0)
             }
         }
         .padding(22)
-        .frame(width: 420)
+        .frame(width: 460)
         .tint(Theme.accent)
-        .onAppear { startRulesCountdown() }
-        .onDisappear { rulesTimer?.invalidate(); rulesTimer = nil }
     }
 
-    private func startRulesCountdown() {
-        rulesTimer?.invalidate()
-        rulesCountdown = 5
-        rulesTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { timer in
-            Task { @MainActor in
-                if rulesCountdown > 1 {
-                    rulesCountdown -= 1
-                } else {
-                    rulesCountdown = 0
-                    timer.invalidate()
-                }
-            }
+    private func ruleBullet(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "checkmark.shield")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.accent)
+                .padding(.top, 2)
+            Text(text)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func requestJoin(server: OnlineServer?, address: String, fingerprint: String, mode: String) {
+        guard onlineRulesAccepted else {
+            showRulesSheet = true
+            return
+        }
         error = nil
         showDirect = false
-        rulesCountdown = 5
-        pendingJoin = (server, address, fingerprint, mode)
-    }
-
-    private func cancelPendingJoin() {
-        rulesTimer?.invalidate()
-        rulesTimer = nil
-        pendingJoin = nil
-    }
-
-    private func confirmPendingJoin() {
-        guard let target = pendingJoin else { return }
-        cancelPendingJoin()
-        if let server = target.server {
+        if let server {
             FasterMPOverlay.shared.setServerContext(server: server, modsDir: store.modsDir, playerName: onlineUsername)
             FasterMPOverlay.shared.startTracking(modsDir: store.modsDir)
         }
-        join(address: target.address, fingerprint: target.fingerprint, mode: target.mode)
+        join(address: address, fingerprint: fingerprint, mode: mode)
     }
 
     private var usernameSheet: some View {
@@ -574,6 +673,18 @@ struct OnlineView: View {
         .tint(Theme.accent)
     }
 
+    private func filterPicker(_ label: String, selection: Binding<String>, items: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            Picker("", selection: selection) {
+                ForEach(items, id: \.self) { Text($0).tag($0) }
+            }
+            .labelsHidden()
+            .controlSize(.small)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
     private func pingBadge(_ ms: Int?) -> some View {
         let color: Color = {
             guard let ms else { return .secondary }
@@ -582,28 +693,48 @@ struct OnlineView: View {
             if ms < 250 { return .orange }
             return .red
         }()
-        return Text(ms.map { "\($0) ms" } ?? "—")
-            .font(.caption2.weight(.semibold).monospacedDigit())
-            .foregroundStyle(color)
-            .frame(width: 52, alignment: .trailing)
+        return HStack(spacing: 4) {
+            Circle().fill(color.opacity(ms == nil ? 0.35 : 1)).frame(width: 6, height: 6)
+            Text(ms.map { "\($0) ms" } ?? "—")
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(ms == nil ? Color.secondary.opacity(0.6) : color)
+        }
+        .frame(width: 64, alignment: .trailing)
+    }
+
+    private func playerBar(_ count: Int, max maxPlayers: Int) -> some View {
+        let ratio = maxPlayers > 0 ? min(1.0, Double(count) / Double(maxPlayers)) : 0
+        return VStack(alignment: .trailing, spacing: 3) {
+            Text("\(count) / \(maxPlayers)")
+                .font(.caption.weight(.medium).monospacedDigit())
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.08))
+                    Capsule().fill(ratio >= 0.95 ? Color.orange : Theme.accent)
+                        .frame(width: geo.size.width * ratio)
+                }
+            }
+            .frame(height: 3.5)
+        }
+        .frame(width: 82)
     }
 
     private func row(_ server: OnlineServer) -> some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(server.title).fontWeight(.medium).lineLimit(1)
+                    Text(server.title).font(.subheadline.weight(.medium)).lineLimit(1)
                     Text(server.detectedRegion)
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.system(size: 9, weight: .semibold))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
-                        .background(Capsule().fill(Theme.accent.opacity(0.16)))
+                        .background(Capsule().fill(Theme.accent.opacity(0.14)))
                         .foregroundStyle(Theme.accent)
                     Text(server.detectedLanguage)
-                        .font(.system(size: 9.5, weight: .medium))
+                        .font(.system(size: 9, weight: .medium))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
-                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                        .background(Capsule().fill(Color.primary.opacity(0.07)))
                         .foregroundStyle(.secondary)
                 }
                 if let text = server.description, !text.isEmpty {
@@ -613,17 +744,22 @@ struct OnlineView: View {
                     Text("Requires Fluxer sign-in").font(.caption2).foregroundStyle(.orange)
                 }
             }
-            Spacer()
-            Text(server.mode.label).font(.caption).foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Text(server.mode.label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(width: 72, alignment: .trailing)
             pingBadge(pings[server.id])
-            Text("\(server.count) / \(server.max_players ?? 0)").font(.callout.monospacedDigit())
+            playerBar(server.count, max: server.max_players ?? 0)
             Button("Join") {
                 requestJoin(server: server, address: server.join, fingerprint: server.fingerprint, mode: server.mode.file)
             }
-                .disabled(cannotJoin || ((server.max_players ?? 0) > 0 && server.count >= (server.max_players ?? 0)))
+            .controlSize(.small)
+            .frame(width: 52)
+            .disabled(cannotJoin || ((server.max_players ?? 0) > 0 && server.count >= (server.max_players ?? 0)))
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
     }
 
     private func refresh() async {
@@ -702,7 +838,6 @@ struct OnlineView: View {
             let beside = store.modsDir?.deletingLastPathComponent().appendingPathComponent("mods-data/sixm", isDirectory: true)
             error = nil
             showDirect = false
-            ScriptFiles.parkIfMultiplayer(store)
             store.launchGameWithMods(.multiplayer(joinLine: line, dataDirs: [dir, beside].compactMap { $0 }))
         } catch {
             self.error = error.localizedDescription
@@ -768,38 +903,221 @@ enum LaunchContext {
     }
 }
 
-/// Clean mod filtering is handled directly inside WinMac (`loadorder.txt`,
-/// `WINMAC_MODS_SKIP`, and `WINMAC_MODS_ONLINE_ONLY=1`), so files are no longer
-/// moved into `.parked-for-online/`. `restore` only brings back leftovers from
-/// older versions of the loader.
+/// Isolates incompatible Story Mode modifications during Online Mode by moving
+/// them into `mods/.parked-for-online/` with a JSON manifest so every file is
+/// preserved across crashes and restored exactly when returning to Story Mode.
 enum OnlineParking {
     private static let folderName = ".parked-for-online"
+    private static let manifestName = "manifest.json"
+    private static let onlineAllowedDLLs: Set<String> = ["sixm.dll", "sixm_host.dll"]
 
-    static func park(_ mods: URL, context: LaunchContext, disabled: Set<String>) throws {
-        // Restore any files parked by an earlier loader version; WinMac now skips
-        // disabled/non-online mods directly in memory without moving files on disk.
-        restore(mods, keeping: [])
+    struct ParkedEntry: Codable {
+        let originalRelativePath: String
+        let parkedRelativePath: String
+        let isDirectory: Bool
+    }
+
+    struct Manifest: Codable {
+        let version: Int
+        let createdAt: TimeInterval
+        var entries: [ParkedEntry]
     }
 
     static func folder(in mods: URL) -> URL {
         mods.appendingPathComponent(folderName, isDirectory: true)
     }
 
-    /// Brings back any leftover files parked by an earlier version of the loader.
-    static func restore(_ mods: URL, keeping disabled: Set<String> = []) {
-        let fm = FileManager.default
-        let parked = mods.appendingPathComponent(folderName, isDirectory: true)
-        guard let walker = fm.enumerator(atPath: parked.path) else { return }
-        var files: [String] = []
-        for case let path as String in walker where ["dll", "asi"].contains((path as NSString).pathExtension.lowercased()) {
-            files.append(path)
+    static func manifestURL(in mods: URL) -> URL {
+        folder(in: mods).appendingPathComponent(manifestName)
+    }
+
+    /// True if an `.dll` or `.asi` file is compatible with Online Mode.
+    static func isOnlineAllowedPlugin(_ fileName: String) -> Bool {
+        let lower = fileName.lowercased()
+        return onlineAllowedDLLs.contains(lower) || lower.hasSuffix(".disabled")
+    }
+
+    /// Isolates all incompatible mods, plugins, active scripts, and `override/`
+    /// before launching Online Mode. Rolls back completely if any move fails.
+    static func park(_ mods: URL, context: LaunchContext, disabled: Set<String>) throws {
+        guard context.isMultiplayer || context.isVanilla else {
+            restore(mods, keeping: disabled)
+            return
         }
-        for path in files where !disabled.contains((path as NSString).lastPathComponent.lowercased()) {
-            let destination = mods.appendingPathComponent(path)
-            if !fm.fileExists(atPath: destination.path) {
-                try? fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? fm.moveItem(at: parked.appendingPathComponent(path), to: destination)
+        let fm = FileManager.default
+        let parkedRoot = folder(in: mods)
+        try fm.createDirectory(at: parkedRoot, withIntermediateDirectories: true)
+
+        var manifest = loadManifest(in: mods) ?? Manifest(
+            version: 1,
+            createdAt: Date().timeIntervalSince1970,
+            entries: []
+        )
+        var newlyMoved: [(from: URL, to: URL, entry: ParkedEntry)] = []
+
+        func moveItem(relPath: String, isDir: Bool) throws {
+            let src = mods.appendingPathComponent(relPath)
+            guard fm.fileExists(atPath: src.path) else { return }
+            let dst = parkedRoot.appendingPathComponent(relPath)
+            if fm.fileExists(atPath: dst.path) {
+                throw FasterMP.Failure("Cannot isolate \(relPath): backup copy already exists in .parked-for-online/.")
+            }
+            try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.moveItem(at: src, to: dst)
+            let entry = ParkedEntry(originalRelativePath: relPath, parkedRelativePath: relPath, isDirectory: isDir)
+            newlyMoved.append((src, dst, entry))
+            manifest.entries.append(entry)
+        }
+
+        do {
+            // 1. Top-level mods/ plugins (.dll / .asi), keeping only SixM files for Online Mode.
+            let topEntries = (try? fm.contentsOfDirectory(at: mods, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])) ?? []
+            for url in topEntries {
+                let name = url.lastPathComponent
+                let ext = url.pathExtension.lowercased()
+                guard ext == "dll" || ext == "asi" else { continue }
+                if context.isMultiplayer && isOnlineAllowedPlugin(name) { continue }
+                try moveItem(relPath: name, isDir: false)
+            }
+
+            // 2. mods/plugins/ (.dll / .asi) — all VISE/gameplay plugins isolated.
+            let pluginsDir = mods.appendingPathComponent("plugins", isDirectory: true)
+            if let pluginEntries = try? fm.contentsOfDirectory(at: pluginsDir, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) {
+                for url in pluginEntries {
+                    let ext = url.pathExtension.lowercased()
+                    guard ext == "dll" || ext == "asi" else { continue }
+                    try moveItem(relPath: "plugins/\(url.lastPathComponent)", isDir: false)
+                }
+            }
+
+            // 3. Active Lua/Luau scripts in mods/scripts/.
+            let scriptsDir = mods.appendingPathComponent("scripts", isDirectory: true)
+            if let scriptEntries = try? fm.contentsOfDirectory(at: scriptsDir, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) {
+                for url in scriptEntries {
+                    let ext = url.pathExtension.lowercased()
+                    guard ext == "lua" || ext == "luau" else { continue }
+                    try moveItem(relPath: "scripts/\(url.lastPathComponent)", isDir: false)
+                }
+            }
+
+            // 4. Active mods/override/ files (asset/handling/gameplay overrides).
+            let overrideDir = mods.appendingPathComponent("override", isDirectory: true)
+            if let overrideEntries = try? fm.contentsOfDirectory(at: overrideDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]),
+               !overrideEntries.isEmpty {
+                for url in overrideEntries {
+                    var isDir: ObjCBool = false
+                    fm.fileExists(atPath: url.path, isDirectory: &isDir)
+                    try moveItem(relPath: "override/\(url.lastPathComponent)", isDir: isDir.boolValue)
+                }
+            }
+
+            // Persist manifest atomically so crashes can always recover every file.
+            if !manifest.entries.isEmpty {
+                try saveManifest(manifest, in: mods)
+            }
+
+            // Post-isolation verification: guarantee no incompatible plugin remains loadable.
+            let remaining = ((try? fm.contentsOfDirectory(at: mods, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [])
+                .filter { url in
+                    let ext = url.pathExtension.lowercased()
+                    guard ext == "dll" || ext == "asi" else { return false }
+                    return context.isVanilla || !isOnlineAllowedPlugin(url.lastPathComponent)
+                }
+            if !remaining.isEmpty {
+                throw FasterMP.Failure("Clean launch check failed; incompatible file(s) remained active: \(remaining.map(\.lastPathComponent).joined(separator: ", "))")
+            }
+        } catch {
+            // Roll back everything moved in this call so user files stay intact.
+            for item in newlyMoved.reversed() {
+                try? fm.moveItem(at: item.to, to: item.from)
+            }
+            if let existing = loadManifest(in: mods), existing.entries.isEmpty {
+                try? fm.removeItem(at: parkedRoot)
+            }
+            throw error
+        }
+    }
+
+    /// Restores parked mods back to their exact original paths.
+    /// Never overwrites an existing file at the destination.
+    @discardableResult
+    static func restore(_ mods: URL, keeping disabled: Set<String> = []) -> Int {
+        let fm = FileManager.default
+        let parkedRoot = folder(in: mods)
+        guard fm.fileExists(atPath: parkedRoot.path) else { return 0 }
+
+        var restoredCount = 0
+        var remaining: [ParkedEntry] = []
+
+        if let manifest = loadManifest(in: mods) {
+            for entry in manifest.entries {
+                let src = parkedRoot.appendingPathComponent(entry.parkedRelativePath)
+                let dst = mods.appendingPathComponent(entry.originalRelativePath)
+                let nameLower = dst.lastPathComponent.lowercased()
+                let isDisabled = disabled.contains(entry.originalRelativePath.lowercased()) || disabled.contains(nameLower)
+                if isDisabled {
+                    remaining.append(entry)
+                    continue
+                }
+                guard fm.fileExists(atPath: src.path) else { continue }
+                if fm.fileExists(atPath: dst.path) {
+                    // Preserve both copies instead of overwriting user data.
+                    remaining.append(entry)
+                    continue
+                }
+                do {
+                    try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try fm.moveItem(at: src, to: dst)
+                    restoredCount += 1
+                } catch {
+                    remaining.append(entry)
+                }
+            }
+            if remaining.isEmpty {
+                try? fm.removeItem(at: manifestURL(in: mods))
+            } else {
+                var updated = manifest
+                updated.entries = remaining
+                try? saveManifest(updated, in: mods)
             }
         }
+
+        // Also recover any legacy parked .dll/.asi files without a manifest.
+        if let walker = fm.enumerator(atPath: parkedRoot.path) {
+            var legacy: [String] = []
+            for case let path as String in walker {
+                if path == manifestName { continue }
+                let ext = (path as NSString).pathExtension.lowercased()
+                if ext == "dll" || ext == "asi" { legacy.append(path) }
+            }
+            for path in legacy {
+                let nameLower = (path as NSString).lastPathComponent.lowercased()
+                if disabled.contains(path.lowercased()) || disabled.contains(nameLower) { continue }
+                let src = parkedRoot.appendingPathComponent(path)
+                let dst = mods.appendingPathComponent(path)
+                if fm.fileExists(atPath: src.path), !fm.fileExists(atPath: dst.path) {
+                    try? fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    if (try? fm.moveItem(at: src, to: dst)) != nil { restoredCount += 1 }
+                }
+            }
+        }
+
+        // Remove empty .parked-for-online directory once everything is cleanly restored.
+        if remaining.isEmpty,
+           let contents = try? fm.contentsOfDirectory(atPath: parkedRoot.path),
+           contents.isEmpty {
+            try? fm.removeItem(at: parkedRoot)
+        }
+        return restoredCount
+    }
+
+    private static func loadManifest(in mods: URL) -> Manifest? {
+        guard let data = try? Data(contentsOf: manifestURL(in: mods)) else { return nil }
+        return try? JSONDecoder().decode(Manifest.self, from: data)
+    }
+
+    private static func saveManifest(_ manifest: Manifest, in mods: URL) throws {
+        let data = try JSONEncoder().encode(manifest)
+        try data.write(to: manifestURL(in: mods), options: .atomic)
     }
 }

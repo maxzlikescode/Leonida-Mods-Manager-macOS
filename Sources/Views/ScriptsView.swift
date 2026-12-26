@@ -73,79 +73,201 @@ enum ScriptFiles {
 
 struct ScriptsView: View {
     @ObservedObject var store: ModStore
+    @ObservedObject private var themeManager = ThemeManager.shared
     @State private var scripts: [(url: URL, enabled: Bool)] = []
     @State private var message = ""
     @State private var dropping = false
     @State private var missing: [String] = []
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Scripts").font(.title2.bold())
-                Spacer()
-                if let mods = store.modsDir, BundledDependencies.viseRemoved(mods) {
-                    Button("Reinstall VISE") {
-                        BundledDependencies.allowVise(mods)
-                        BundledDependencies.install("vise", into: mods)
-                        reload()
-                    }
-                }
-                Button("Add…", action: choose)
-                    .keyboardShortcut("o")
-                    .disabled(store.modsDir == nil)
-            }
-            Text("Scripts are code that runs inside your game. Only add ones you trust.")
-                .font(.caption).foregroundStyle(.secondary)
-            if store.hasSixMHostEnabled {
-                Text("Joining a server turns scripts off. Switch them back on here for Story Mode.")
-                    .font(.caption).foregroundStyle(.orange)
-            }
-            if !missing.isEmpty {
-                Text("Missing script libraries: \(missing.joined(separator: ", ")). Update VISE to get them.")
-                    .font(.caption).foregroundStyle(.orange)
-            }
-            if !message.isEmpty {
-                Text(message).font(.caption).foregroundStyle(.secondary)
-            }
-            VStack(spacing: 6) {
-                Image(systemName: "arrow.down.doc").font(.title2)
-                Text("Drop scripts or packages here, or click to choose")
-                Text(".lua  .luau  .zip  .tar.gz").font(.caption)
-            }
-            .foregroundStyle(dropping ? Color.accentColor : Color.secondary)
-            .frame(maxWidth: .infinity, minHeight: 100)
-            .background(RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-                .foregroundStyle(dropping ? Color.accentColor : Color.secondary.opacity(0.5)))
-            .contentShape(Rectangle())
-            .onTapGesture(perform: choose)
-            if scripts.isEmpty {
-                Text("No scripts yet.")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(scripts, id: \.url) { script in
-                    Toggle(script.url.lastPathComponent, isOn: Binding(
-                        get: { script.enabled },
-                        set: { set(script.url, enabled: $0) }
-                    ))
-                    .toggleStyle(.switch)
-                    
-                    .contextMenu {
-                        Button("Move to Trash") {
-                            try? FileManager.default.trashItem(at: script.url, resultingItemURL: nil)
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader(
+                "Scripts",
+                subtitle: "Scripts run inside your game via VISE Luau. Only add ones you trust."
+            ) {
+                HStack(spacing: 8) {
+                    if let mods = store.modsDir, BundledDependencies.viseRemoved(mods) {
+                        Button("Reinstall VISE") {
+                            BundledDependencies.allowVise(mods)
+                            BundledDependencies.install("vise", into: mods)
                             reload()
+                        }
+                        .controlSize(.small)
+                    }
+                    Button("Add…", action: choose)
+                        .keyboardShortcut("o")
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(store.modsDir == nil)
+                }
+            }
+
+            HStack(alignment: .top, spacing: 14) {
+                // Left: Active & Disabled script sections
+                VStack(alignment: .leading, spacing: 12) {
+                    if store.hasSixMHostEnabled {
+                        InlineNotice("Joining an online server isolates active scripts automatically.", tone: .warning)
+                    }
+                    if !missing.isEmpty {
+                        InlineNotice("Missing script libraries: \(missing.joined(separator: ", ")).", tone: .warning)
+                    }
+                    if !message.isEmpty {
+                        InlineStatusText(message: message)
+                    }
+
+                    if scripts.isEmpty {
+                        EmptyStatePanel(
+                            icon: "scroll",
+                            title: "No scripts installed",
+                            message: "Drop a .lua, .luau, or script package archive into the panel on the right."
+                        )
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+                    } else {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 14) {
+                                let active = scripts.filter(\.enabled)
+                                let disabled = scripts.filter { !$0.enabled }
+
+                                if !active.isEmpty {
+                                    scriptGroup("ACTIVE SCRIPTS", items: active, badgeColor: Theme.accent)
+                                }
+                                if !disabled.isEmpty {
+                                    scriptGroup("DISABLED SCRIPTS", items: disabled, badgeColor: .secondary)
+                                }
+                            }
                         }
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                // Right: Compact install drop zone + Runtime health
+                VStack(spacing: 12) {
+                    VStack(spacing: 7) {
+                        Image(systemName: "arrow.down.doc")
+                            .font(.system(size: 22))
+                            .foregroundStyle(dropping ? Theme.accent : .secondary)
+                        Text("Drop scripts or packages")
+                            .font(.caption.weight(.semibold))
+                            .multilineTextAlignment(.center)
+                        Text(".lua · .luau · .zip · .tar.gz")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.vertical, 22)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(dropping ? Theme.accent.opacity(0.10) : Theme.cardFill)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(
+                                dropping ? Theme.accent : Color.secondary.opacity(0.28),
+                                style: StrokeStyle(lineWidth: 1, dash: [5, 4])
+                            )
+                    )
+                    .contentShape(Rectangle())
+                    .animation(.easeOut(duration: 0.14), value: dropping)
+                    .onTapGesture(perform: choose)
+
+                    SectionSurface(title: "Runtime Status", systemImage: "cpu", padding: 14) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("Total").font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                Text("\(scripts.count)").font(.caption.weight(.bold).monospacedDigit())
+                            }
+                            HStack {
+                                Text("Active").font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                Text("\(scripts.filter(\.enabled).count)").font(.caption.weight(.bold).monospacedDigit()).foregroundStyle(Theme.accent)
+                            }
+                            Divider().opacity(0.6)
+                            HStack {
+                                Text("Libraries").font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                StatusBadge(text: missing.isEmpty ? "OK" : "\(missing.count) missing", color: missing.isEmpty ? .green : .orange)
+                            }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(width: 224)
             }
+            .padding(24)
         }
-        .padding(20)
         .onAppear(perform: reload)
         .dropDestination(for: URL.self) { urls, _ in
             add(urls)
             return true
         } isTargeted: { dropping = $0 }
+    }
+
+    private func scriptGroup(_ title: String, items: [(url: URL, enabled: Bool)], badgeColor: Color) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                StatusBadge(text: "\(items.count)", color: badgeColor)
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            Divider().opacity(0.6)
+
+            ForEach(Array(items.enumerated()), id: \.element.url) { idx, script in
+                if idx > 0 {
+                    Divider().opacity(0.45).padding(.leading, 14)
+                }
+                HStack(spacing: 10) {
+                    Text(script.url.pathExtension.uppercased())
+                        .font(.system(size: 9, weight: .bold).monospaced())
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(script.enabled ? Theme.accent.opacity(0.14) : Color.primary.opacity(0.06)))
+                        .foregroundStyle(script.enabled ? Theme.accent : .secondary)
+                    Text(script.url.deletingPathExtension().lastPathComponent)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(script.enabled ? .primary : .secondary)
+                        .lineLimit(1)
+                    Spacer()
+                    Button {
+                        NSWorkspace.shared.activateFileViewerSelecting([script.url])
+                    } label: {
+                        Image(systemName: "folder")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Show in Finder")
+                    Toggle(script.url.lastPathComponent, isOn: Binding(
+                        get: { script.enabled },
+                        set: { set(script.url, enabled: $0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .modifier(SubtleHoverRow())
+                .contextMenu {
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([script.url])
+                    }
+                    Button("Move to Trash", role: .destructive) {
+                        try? FileManager.default.trashItem(at: script.url, resultingItemURL: nil)
+                        reload()
+                    }
+                }
+            }
+        }
+        .background(Theme.cardFill)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
     }
 
     private func reload() {

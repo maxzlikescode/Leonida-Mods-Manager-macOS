@@ -69,157 +69,154 @@ struct JasonLuciaView: View {
     private static let defaultsKey = "duoTraitsState"
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                header
-
-                relationshipCard
-
-                HStack(alignment: .top, spacing: 14) {
-                    characterCard(
-                        name: "Jason",
-                        subtitle: "Criminal Profile",
-                        assetName: "jason",
-                        accent: Color(red: 0.28, green: 0.72, blue: 1.0),
-                        profile: $state.jason
-                    )
-                    characterCard(
-                        name: "Lucia",
-                        subtitle: "Criminal Profile",
-                        assetName: "lucia",
-                        accent: Color(red: 0.96, green: 0.36, blue: 0.62),
-                        profile: $state.lucia
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader(
+                "Jason & Lucia",
+                subtitle: "Edit relationship level, lock progression, and configure criminal profiles."
+            ) {
+                Button {
+                    installScriptAndSync()
+                } label: {
+                    Label(
+                        scriptInstalled ? "Sync to Game" : "Install In-Game Script",
+                        systemImage: scriptInstalled ? "checkmark.circle.fill" : "arrow.down.circle"
                     )
                 }
-
-                if !statusText.isEmpty {
-                    Text(statusText)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Theme.accent)
-                }
-
-                Text("Changes save automatically and apply live inside Story Mode via ViceHook's ViceLua script (`mods/scripts/lml_duo/`). Locking keeps a trait pinned if the game tries to change it.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                .buttonStyle(.borderedProminent)
+                .tint(scriptInstalled ? .green : Theme.accent)
+                .controlSize(.small)
+                .disabled(store.modsDir == nil)
             }
-            .padding(24)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    relationshipCard
+
+                    HStack(alignment: .top, spacing: 14) {
+                        characterCard(
+                            name: "Jason",
+                            subtitle: "Criminal Profile",
+                            assetName: "jason",
+                            accent: Color(red: 0.28, green: 0.72, blue: 1.0),
+                            profile: $state.jason
+                        )
+                        characterCard(
+                            name: "Lucia",
+                            subtitle: "Criminal Profile",
+                            assetName: "lucia",
+                            accent: Color(red: 0.96, green: 0.36, blue: 0.62),
+                            profile: $state.lucia
+                        )
+                    }
+
+                    if !statusText.isEmpty {
+                        InlineStatusText(message: statusText)
+                    }
+
+                    Text("Changes save automatically and apply live in Story Mode via `mods/scripts/lml_duo/`. Locking keeps a trait pinned if the game tries to change it.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(24)
+            }
         }
         .onAppear(perform: checkScript)
         .onChange(of: store.modsDir) { checkScript() }
     }
 
-    private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            portrait("together", fallback: "person.2.fill", size: 44, tint: Theme.accent)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Jason & Lucia")
-                    .font(.title2.weight(.bold))
-                Text("Edit relationship level, lock progression, and configure criminal profiles.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button {
-                installScriptAndSync()
-            } label: {
-                Label(
-                    scriptInstalled ? "Sync to Game" : "Install In-Game Script",
-                    systemImage: scriptInstalled ? "checkmark.circle.fill" : "arrow.down.circle"
-                )
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(scriptInstalled ? .green : Theme.accent)
-            .controlSize(.small)
-            .disabled(store.modsDir == nil)
-        }
-    }
-
     private var relationshipCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                portrait("together", fallback: "heart.fill", size: 46, tint: .pink)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Text("Relationship Level")
-                            .font(.headline)
-                        Text("\(state.relationship.tier) / 4")
-                            .font(.caption.weight(.bold).monospacedDigit())
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.pink.opacity(0.18)))
-                            .foregroundStyle(.pink)
-                        if state.relationship.locked {
-                            Label("Locked", systemImage: "lock.fill")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.orange)
+        SectionSurface(padding: 18) {
+            VStack(spacing: 14) {
+                // Hero Duo Lockup
+                HStack(spacing: 16) {
+                    portrait("jason", fallback: "person.fill", size: 46, tint: Color(red: 0.28, green: 0.72, blue: 1.0))
+
+                    VStack(spacing: 4) {
+                        HStack(spacing: 8) {
+                            Text("Relationship")
+                                .font(.headline)
+                            StatusBadge(text: "Tier \(state.relationship.tier) / 4", color: .pink)
+                            StatusBadge(text: "\(Int(state.relationship.value)) pts", color: .secondary)
+                            if state.relationship.locked {
+                                Label("Locked", systemImage: "lock.fill")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+
+                        // Segmented progress track
+                        HStack(spacing: 6) {
+                            ForEach(1...4, id: \.self) { level in
+                                let active = state.relationship.tier == level
+                                let filled = level <= state.relationship.tier
+                                Button {
+                                    withAnimation(.easeOut(duration: 0.14)) {
+                                        state.relationship.tier = level
+                                        state.relationship.value = Double(level * 25)
+                                    }
+                                    commit("Relationship set to \(level)/4.")
+                                } label: {
+                                    VStack(spacing: 4) {
+                                        Capsule()
+                                            .fill(filled ? Color.pink.opacity(active ? 0.9 : 0.45) : Color.primary.opacity(0.08))
+                                            .frame(height: 6)
+                                        Text("\(level)/4")
+                                            .font(.caption2.weight(active ? .bold : .medium).monospacedDigit())
+                                            .foregroundStyle(active ? .pink : .secondary)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
-                    Text("Fine-tune score (\(Int(state.relationship.value))/100) or jump straight to a tier.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+
+                    portrait("lucia", fallback: "person.fill", size: 46, tint: Color(red: 0.96, green: 0.36, blue: 0.62))
                 }
-                Spacer()
-            }
 
-            // 1/4 .. 4/4 quick buttons
-            HStack(spacing: 8) {
-                ForEach(1...4, id: \.self) { level in
-                    let active = state.relationship.tier == level
-                    Button {
-                        state.relationship.tier = level
-                        state.relationship.value = Double(level * 25)
-                        commit("Relationship set to \(level)/4.")
-                    } label: {
-                        Text("\(level)/4")
-                            .font(.callout.weight(.semibold).monospacedDigit())
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .background(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .fill(active ? Color.pink.opacity(0.85) : Color.primary.opacity(0.06))
-                            )
-                            .foregroundStyle(active ? .white : .primary)
-                    }
-                    .buttonStyle(.plain)
+                Divider().opacity(0.55)
+
+                // Fine-tune slider + compact lock toggles
+                HStack(spacing: 18) {
+                    Slider(
+                        value: Binding(
+                            get: { state.relationship.value },
+                            set: { v in
+                                state.relationship.value = v.rounded()
+                                state.relationship.tier = max(1, min(4, Int(ceil(v / 25.0))))
+                                commit("Relationship value updated to \(Int(v.rounded())).")
+                            }
+                        ),
+                        in: 0...100,
+                        step: 1
+                    )
+                    .tint(.pink)
+                    .controlSize(.small)
+
+                    Toggle("Lock", isOn: Binding(
+                        get: { state.relationship.locked },
+                        set: {
+                            state.relationship.locked = $0
+                            commit($0 ? "Relationship locked at \(state.relationship.tier)/4." : "Relationship unlocked.")
+                        }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .fixedSize()
+
+                    Toggle("Ignore story bounds", isOn: Binding(
+                        get: { state.relationship.clear_bounds },
+                        set: {
+                            state.relationship.clear_bounds = $0
+                            commit($0 ? "Story relationship bounds cleared." : "Story relationship bounds restored.")
+                        }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .fixedSize()
                 }
             }
-
-            Slider(
-                value: Binding(
-                    get: { state.relationship.value },
-                    set: { v in
-                        state.relationship.value = v.rounded()
-                        state.relationship.tier = max(1, min(4, Int(ceil(v / 25.0))))
-                        commit("Relationship value updated to \(Int(v.rounded())).")
-                    }
-                ),
-                in: 0...100,
-                step: 1
-            )
-            .tint(.pink)
-
-            HStack(spacing: 18) {
-                Toggle("Lock relationship level", isOn: Binding(
-                    get: { state.relationship.locked },
-                    set: {
-                        state.relationship.locked = $0
-                        commit($0 ? "Relationship locked at \(state.relationship.tier)/4." : "Relationship unlocked.")
-                    }
-                ))
-                Toggle("Override story bounds", isOn: Binding(
-                    get: { state.relationship.clear_bounds },
-                    set: {
-                        state.relationship.clear_bounds = $0
-                        commit($0 ? "Story relationship bounds cleared." : "Story relationship bounds restored.")
-                    }
-                ))
-            }
-            .toggleStyle(.switch)
-            .controlSize(.small)
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.cardFill))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
     }
 
     private func characterCard(
@@ -230,113 +227,127 @@ struct JasonLuciaView: View {
         profile: Binding<DuoState.CharacterProfile>
     ) -> some View {
         let tier = CriminalTier.from(score: profile.wrappedValue.score, irredeemable: profile.wrappedValue.irredeemable)
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                portrait(assetName, fallback: "person.fill", size: 52, tint: accent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(.headline)
-                    HStack(spacing: 6) {
-                        Text(profile.wrappedValue.disable_profile ? "Disabled" : tier.rawValue)
-                            .font(.caption.weight(.bold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill((profile.wrappedValue.disable_profile ? Color.secondary : tier.color).opacity(0.18)))
-                            .foregroundStyle(profile.wrappedValue.disable_profile ? .secondary : tier.color)
-                        if profile.wrappedValue.locked {
-                            Image(systemName: "lock.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.orange)
+        return SectionSurface {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    portrait(assetName, fallback: "person.fill", size: 48, tint: accent)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(name).font(.subheadline.weight(.semibold))
+                        HStack(spacing: 6) {
+                            StatusBadge(
+                                text: profile.wrappedValue.disable_profile ? "Disabled" : tier.rawValue,
+                                color: profile.wrappedValue.disable_profile ? .secondary : tier.color
+                            )
+                            if profile.wrappedValue.locked {
+                                Image(systemName: "lock.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.orange)
+                            }
                         }
                     }
-                }
-                Spacer()
-            }
-
-            Toggle("Disable Criminal Profile", isOn: Binding(
-                get: { profile.wrappedValue.disable_profile },
-                set: {
-                    profile.wrappedValue.disable_profile = $0
-                    commit("\(name)'s criminal profile \($0 ? "disabled" : "enabled").")
-                }
-            ))
-            .toggleStyle(.switch)
-            .controlSize(.small)
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text(subtitle)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 6)], spacing: 6) {
-                    ForEach(CriminalTier.allCases) { option in
-                        let selected = !profile.wrappedValue.disable_profile && tier == option
-                        Button {
-                            profile.wrappedValue.disable_profile = false
-                            profile.wrappedValue.score = option.defaultScore
-                            profile.wrappedValue.irredeemable = (option == .irredeemable)
-                            commit("\(name) set to \(option.rawValue).")
-                        } label: {
-                            Text(option.rawValue)
-                                .font(.caption.weight(.semibold))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(selected ? option.color.opacity(0.85) : Color.primary.opacity(0.06))
-                                )
-                                .foregroundStyle(selected ? .white : .primary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                HStack {
-                    Text("Score")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                     Spacer()
-                    Text(String(format: "%+.0f", profile.wrappedValue.score))
-                        .font(.caption.weight(.bold).monospacedDigit())
-                        .foregroundStyle(tier.color)
                 }
 
-                Slider(
-                    value: Binding(
-                        get: { profile.wrappedValue.score },
-                        set: { v in
-                            profile.wrappedValue.score = v.rounded()
-                            profile.wrappedValue.irredeemable = false
-                            commit("\(name) score set to \(Int(v.rounded())).")
+                Toggle("Disable Criminal Profile", isOn: Binding(
+                    get: { profile.wrappedValue.disable_profile },
+                    set: { newValue in
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            profile.wrappedValue.disable_profile = newValue
                         }
-                    ),
-                    in: -100...10,
-                    step: 1
-                )
-                .tint(tier.color)
-                .disabled(profile.wrappedValue.disable_profile)
+                        commit("\(name)'s criminal profile \(newValue ? "disabled" : "enabled").")
+                    }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
 
-                Text("-100 Psycho  ·  -71 to -41 Violent  ·  -41 to -11 Hardened  ·  >-11 Professional")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.tertiary)
-            }
-            .opacity(profile.wrappedValue.disable_profile ? 0.45 : 1)
+                Divider().opacity(0.6)
 
-            Toggle("Lock \(name)'s profile", isOn: Binding(
-                get: { profile.wrappedValue.locked },
-                set: {
-                    profile.wrappedValue.locked = $0
-                    commit("\(name)'s profile \($0 ? "locked" : "unlocked").")
+                VStack(alignment: .leading, spacing: 10) {
+                    // Single horizontal segmented tier track (cleaner than wrapping grid)
+                    HStack(spacing: 0) {
+                        ForEach(Array(CriminalTier.allCases.enumerated()), id: \.element.id) { idx, option in
+                            let selected = !profile.wrappedValue.disable_profile && tier == option
+                            if idx > 0 {
+                                Divider().frame(height: 16).opacity(0.4)
+                            }
+                            Button {
+                                withAnimation(.easeOut(duration: 0.14)) {
+                                    profile.wrappedValue.disable_profile = false
+                                    profile.wrappedValue.score = option.defaultScore
+                                    profile.wrappedValue.irredeemable = (option == .irredeemable)
+                                }
+                                commit("\(name) set to \(option.rawValue).")
+                            } label: {
+                                Text(option.rawValue)
+                                    .font(.system(size: 10, weight: selected ? .bold : .medium))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(selected ? option.color.opacity(0.18) : Color.clear)
+                                    .foregroundStyle(selected ? option.color : .secondary)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .background(Color.primary.opacity(0.045))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+
+                    HStack {
+                        Text("Morality Score")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(String(format: "%+.0f", profile.wrappedValue.score))
+                            .font(.title3.weight(.bold).monospacedDigit())
+                            .foregroundStyle(tier.color)
+                    }
+
+                    VStack(spacing: 3) {
+                        Slider(
+                            value: Binding(
+                                get: { profile.wrappedValue.score },
+                                set: { v in
+                                    profile.wrappedValue.score = v.rounded()
+                                    profile.wrappedValue.irredeemable = false
+                                    commit("\(name) score set to \(Int(v.rounded())).")
+                                }
+                            ),
+                            in: -100...10,
+                            step: 1
+                        )
+                        .tint(tier.color)
+                        .controlSize(.small)
+                        .disabled(profile.wrappedValue.disable_profile)
+
+                        HStack {
+                            Text("-100 Psycho")
+                            Spacer()
+                            Text("-55 Violent")
+                            Spacer()
+                            Text("-25 Hardened")
+                            Spacer()
+                            Text("+10 Pro")
+                        }
+                        .font(.system(size: 9))
+                        .foregroundStyle(.tertiary)
+                    }
                 }
-            ))
-            .toggleStyle(.switch)
-            .controlSize(.small)
+                .opacity(profile.wrappedValue.disable_profile ? 0.45 : 1)
+
+                Toggle("Lock \(name)'s profile", isOn: Binding(
+                    get: { profile.wrappedValue.locked },
+                    set: {
+                        profile.wrappedValue.locked = $0
+                        commit("\(name)'s profile \($0 ? "locked" : "unlocked").")
+                    }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.cardFill))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
     }
 
     @ViewBuilder

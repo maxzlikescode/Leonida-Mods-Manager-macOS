@@ -101,16 +101,18 @@ struct SavesView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Save Files").font(.title2.bold())
-                    Text("Edit your active save, switch presets, or back up progress.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Picker("Section", selection: $tab) {
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader(
+                "Save Files",
+                subtitle: "Edit your active save, switch presets, or back up progress."
+            ) {
+                Picker("Section", selection: Binding(
+                    get: { tab },
+                    set: { next in
+                        guard next != tab else { return }
+                        withAnimation(.easeOut(duration: 0.16)) { tab = next }
+                    }
+                )) {
                     ForEach(SavesTab.allCases) { item in
                         Text(item.rawValue).tag(item)
                     }
@@ -121,16 +123,18 @@ struct SavesView: View {
                 .controlSize(.small)
             }
 
-            switch tab {
-            case .editor:
-                editorView
-            case .presets:
-                presetsView
-            case .backups:
-                backupsView
+            Group {
+                switch tab {
+                case .editor:
+                    editorView.transition(.opacity)
+                case .presets:
+                    presetsView.transition(.opacity)
+                case .backups:
+                    backupsView.transition(.opacity)
+                }
             }
+            .padding(24)
         }
-        .padding(24)
         .onAppear(perform: reload)
     }
 
@@ -140,147 +144,170 @@ struct SavesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let url = activeSaveURL {
-                    // Header card
-                    HStack(spacing: 12) {
-                        Image(systemName: "doc.text.fill")
-                            .font(.system(size: 22))
-                            .foregroundStyle(Theme.accent)
-                            .frame(width: 42, height: 42)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.accent.opacity(0.14)))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(slotName.isEmpty ? "Active Save" : slotName)
-                                .font(.headline)
-                            Text(url.lastPathComponent + " · " + ByteCountFormatter.string(fromByteCount: Int64(saveSizeBytes), countStyle: .file)
-                                 + (saveModified.map { " · Updated \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Choose File…", action: pickSaveFile)
-                            .controlSize(.small)
-                        Button {
-                            NSWorkspace.shared.activateFileViewerSelecting([url])
-                        } label: {
-                            Image(systemName: "folder")
-                        }
-                        .controlSize(.small)
-                        .help("Show in Finder")
-                        Button {
-                            loadActiveSave(from: url)
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        .controlSize(.small)
-                        .help("Reload save")
-                    }
-                    .padding(14)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
-
-                    // Metadata editor card
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Save Details").font(.headline)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Mission / Slot Title")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                            TextField("Mission title…", text: $missionTitle)
-                                .textFieldStyle(.roundedBorder)
-                        }
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text("Completion Percentage")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Text(String(format: "%.2f%%", completionPct))
-                                    .font(.callout.weight(.semibold).monospacedDigit())
+                    // Compact active save header bar with visual completion bar
+                    SectionSurface(padding: 14) {
+                        VStack(spacing: 10) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "doc.text.fill")
+                                    .font(.system(size: 18))
                                     .foregroundStyle(Theme.accent)
+                                    .frame(width: 38, height: 38)
+                                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.accent.opacity(0.14)))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 8) {
+                                        Text(slotName.isEmpty ? "Active Save" : slotName)
+                                            .font(.subheadline.weight(.semibold))
+                                        StatusBadge(text: String(format: "%.1f%%", completionPct), color: Theme.accent)
+                                    }
+                                    Text(url.lastPathComponent + " · " + ByteCountFormatter.string(fromByteCount: Int64(saveSizeBytes), countStyle: .file)
+                                         + (saveModified.map { " · Updated \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("Choose File…", action: pickSaveFile)
+                                    .controlSize(.small)
+                                Button {
+                                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                                } label: {
+                                    Image(systemName: "folder")
+                                }
+                                .controlSize(.small)
+                                .help("Show in Finder")
+                                Button {
+                                    loadActiveSave(from: url)
+                                } label: {
+                                    Image(systemName: "arrow.clockwise")
+                                }
+                                .controlSize(.small)
+                                .help("Reload save")
                             }
-                            Slider(value: $completionPct, in: 0...100, step: 0.01)
-                                .tint(Theme.accent)
-                            HStack(spacing: 8) {
-                                Button("Set 25%") { completionPct = 25 }
-                                Button("Set 50%") { completionPct = 50 }
-                                Button("Set 75%") { completionPct = 75 }
-                                Button("Set 100%") { completionPct = 100 }
-                            }
-                            .controlSize(.small)
-                        }
 
-                        HStack {
-                            Button("Save Changes (Auto-Backup)") {
-                                writeHeaderChanges()
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.primary.opacity(0.08))
+                                    Capsule().fill(Theme.accent)
+                                        .frame(width: geo.size.width * min(1.0, max(0.0, completionPct / 100.0)))
+                                }
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Theme.accent)
-                            .controlSize(.small)
-                            .disabled(gameIsRunning())
-
-                            if gameIsRunning() {
-                                Text("Close the game before editing your save.")
-                                    .font(.caption)
-                                    .foregroundStyle(.orange)
-                            }
+                            .frame(height: 5)
                         }
                     }
-                    .padding(14)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
 
-                    // Integer / Cash value scanner
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Value Scanner (Cash / Integers)").font(.headline)
-                        Text("Search for your exact current integer value (e.g. cash), then replace matched 32-bit little-endian occurrences safely with an automatic backup.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        HStack(spacing: 8) {
-                            TextField("Current value (e.g. 24500)", text: $cashSearchText)
-                                .textFieldStyle(.roundedBorder)
-                                .controlSize(.small)
-                            Button("Scan") { scanIntegerValue() }
-                                .controlSize(.small)
-                        }
-                        if !cashMatches.isEmpty {
-                            Text("Found \(cashMatches.count) match(es): " + cashMatches.prefix(8).map { String(format: "0x%X", $0) }.joined(separator: ", "))
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
-                            HStack(spacing: 8) {
-                                TextField("New value (e.g. 500000)", text: $cashReplaceText)
-                                    .textFieldStyle(.roundedBorder)
-                                    .controlSize(.small)
-                                Button("Replace All (\(cashMatches.count))") { replaceIntegerMatches() }
+                    // Side-by-side two-column workspace: Metadata Editor + Value Scanner
+                    HStack(alignment: .top, spacing: 14) {
+                        SectionSurface(title: "Save Details", systemImage: "square.and.pencil") {
+                            VStack(alignment: .leading, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Mission / Slot Title")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                    TextField("Mission title…", text: $missionTitle)
+                                        .textFieldStyle(.roundedBorder)
+                                        .controlSize(.small)
+                                }
+
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text("Completion")
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(.secondary)
+                                        Spacer()
+                                        Text(String(format: "%.2f%%", completionPct))
+                                            .font(.callout.weight(.bold).monospacedDigit())
+                                            .foregroundStyle(Theme.accent)
+                                    }
+                                    Slider(value: $completionPct, in: 0...100, step: 0.01)
+                                        .tint(Theme.accent)
+                                        .controlSize(.small)
+                                    HStack(spacing: 6) {
+                                        ForEach([25.0, 50.0, 75.0, 100.0], id: \.self) { pct in
+                                            Button("\(Int(pct))%") {
+                                                withAnimation(.easeOut(duration: 0.14)) { completionPct = pct }
+                                            }
+                                            .controlSize(.small)
+                                            .frame(maxWidth: .infinity)
+                                        }
+                                    }
+                                }
+
+                                Divider().opacity(0.6)
+
+                                HStack {
+                                    Button("Save Changes (Auto-Backup)") {
+                                        writeHeaderChanges()
+                                    }
                                     .buttonStyle(.borderedProminent)
-                                    .tint(.orange)
+                                    .tint(Theme.accent)
                                     .controlSize(.small)
-                                    .disabled(gameIsRunning() || cashMatches.count > 25)
+                                    .disabled(gameIsRunning())
+                                    Spacer()
+                                }
+                                if gameIsRunning() {
+                                    InlineNotice("Close the game before editing your save.", tone: .warning)
+                                }
+                            }
+                        }
+
+                        SectionSurface(title: "Value Scanner", systemImage: "magnifyingglass") {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("Find exact 32-bit integer values (such as cash) and replace matches safely with an automatic backup.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                HStack(spacing: 8) {
+                                    TextField("Current value (e.g. 24500)", text: $cashSearchText)
+                                        .textFieldStyle(.roundedBorder)
+                                        .controlSize(.small)
+                                    Button("Scan") { scanIntegerValue() }
+                                        .controlSize(.small)
+                                }
+                                if !cashMatches.isEmpty {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text("\(cashMatches.count) match(es): " + cashMatches.prefix(6).map { String(format: "0x%X", $0) }.joined(separator: ", "))
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                            .padding(8)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.04)))
+                                        HStack(spacing: 8) {
+                                            TextField("New value (e.g. 500000)", text: $cashReplaceText)
+                                                .textFieldStyle(.roundedBorder)
+                                                .controlSize(.small)
+                                            Button("Replace (\(cashMatches.count))") { replaceIntegerMatches() }
+                                                .buttonStyle(.borderedProminent)
+                                                .tint(.orange)
+                                                .controlSize(.small)
+                                                .disabled(gameIsRunning() || cashMatches.count > 25)
+                                        }
+                                    }
+                                } else {
+                                    Text("Tip: use a distinct value so fewer memory offsets match.")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                        .padding(.top, 4)
+                                }
                             }
                         }
                     }
-                    .padding(14)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
 
                     if !editorStatus.isEmpty {
-                        Text(editorStatus)
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(editorStatus.hasPrefix("Failed") || editorStatus.hasPrefix("Close") ? Color.orange : Theme.accent)
+                        InlineStatusText(
+                            message: editorStatus,
+                            isWarning: editorStatus.hasPrefix("Failed") || editorStatus.hasPrefix("Close")
+                        )
                     }
                 } else {
-                    VStack(spacing: 10) {
-                        Image(systemName: "doc.questionmark")
-                            .font(.system(size: 32))
-                            .foregroundStyle(.tertiary)
-                        Text("No active save file found")
-                            .font(.headline)
-                        Text("Launch the game and create a save, or choose a save file manually.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    EmptyStatePanel(
+                        icon: "doc.questionmark",
+                        title: "No active save file found",
+                        message: "Launch the game and create a save, or choose a save file manually.",
+                        minHeight: 260
+                    ) {
                         Button("Choose Save File…", action: pickSaveFile)
+                            .buttonStyle(.borderedProminent)
                             .controlSize(.small)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 240)
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
                 }
@@ -292,50 +319,71 @@ struct SavesView: View {
 
     private var presetsView: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Don’t install other games’ saves here. Your current save is backed up automatically before replacing.",
-                  systemImage: "exclamationmark.triangle.fill")
-                .font(.caption)
-                .foregroundStyle(.orange)
+            InlineNotice("Your current save is backed up automatically before replacing. Only install matching game saves.", tone: .warning)
 
-            if !message.isEmpty { Text(message).font(.callout) }
+            HStack(spacing: 12) {
+                Picker("Completion", selection: $range) {
+                    ForEach(Self.ranges.indices, id: \.self) { Text(Self.ranges[$0].name).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .controlSize(.small)
 
-            Picker("Completion", selection: $range) {
-                ForEach(Self.ranges.indices, id: \.self) { Text(Self.ranges[$0].name).tag($0) }
+                if !message.isEmpty {
+                    InlineStatusText(message: message)
+                }
             }
-            .pickerStyle(.segmented)
 
             if shown.isEmpty {
-                Text("No save presets in this range.")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                EmptyStatePanel(
+                    icon: "externaldrive",
+                    title: "No save presets in this range",
+                    message: "Pick a different completion percentage range above."
+                )
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 0) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 12)], spacing: 12) {
                         ForEach(shown, id: \.url) { save in
-                            HStack(spacing: 12) {
-                                Text(save.percent == 0 ? "Prologue" : "\(save.percent)%")
-                                    .font(.caption.weight(.bold).monospacedDigit())
-                                    .frame(width: 68, alignment: .leading)
-                                    .foregroundStyle(Theme.accent)
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(alignment: .firstTextBaseline) {
+                                    StatusBadge(
+                                        text: save.percent == 0 ? "Prologue" : "\(save.percent)%",
+                                        color: save.percent == 100 ? .green : Theme.accent
+                                    )
+                                    Spacer()
+                                }
                                 Text(save.title)
-                                    .font(.body.weight(.medium))
-                                Spacer()
-                                Button("Install") { install(save.url, title: save.title) }
-                                    .buttonStyle(.borderedProminent)
-                                    .controlSize(.small)
-                                    .disabled(working)
-                                Button("Download") { download(save.url) }
-                                    .controlSize(.small)
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(2)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                                // Tiny milestone progress bar
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(Color.primary.opacity(0.08))
+                                        Capsule().fill(save.percent == 100 ? Color.green : Theme.accent)
+                                            .frame(width: geo.size.width * (Double(save.percent) / 100.0))
+                                    }
+                                }
+                                .frame(height: 3.5)
+
+                                HStack(spacing: 8) {
+                                    Button("Install") { install(save.url, title: save.title) }
+                                        .buttonStyle(.borderedProminent)
+                                        .controlSize(.small)
+                                        .disabled(working)
+                                    Button("Download") { download(save.url) }
+                                        .controlSize(.small)
+                                    Spacer()
+                                }
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            Divider().padding(.leading, 14)
+                            .padding(14)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
                         }
                     }
                 }
-                .background(Theme.cardFill)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
             }
         }
     }
@@ -344,50 +392,91 @@ struct SavesView: View {
 
     private var backupsView: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Close the game before backing up so the copy is complete.")
-                .font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Button("Back Up Saves Now", action: backUp)
-                    .buttonStyle(.borderedProminent)
+            SectionSurface(padding: 14) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 8) {
+                            Text("Backup Archive").font(.subheadline.weight(.semibold))
+                            StatusBadge(text: "\(backups.count) saved", color: backups.isEmpty ? .secondary : Theme.accent)
+                        }
+                        Text(folder.path)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer()
+                    if working { ProgressView().controlSize(.small) }
+                    Button("Change Folder…", action: chooseFolder)
+                        .controlSize(.small)
+                        .disabled(working)
+                    Button("Open Folder") {
+                        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                        NSWorkspace.shared.open(folder)
+                    }
                     .controlSize(.small)
-                    .disabled(working)
-                Button("Open Backups Folder") {
-                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                    NSWorkspace.shared.open(folder)
+                    Button("Back Up Now", action: backUp)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(working)
                 }
-                .controlSize(.small)
-                if working { ProgressView().controlSize(.small) }
             }
-            HStack {
-                Text("Backups folder: \(folder.path)")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle)
-                Button("Change Folder…", action: chooseFolder)
-                    .controlSize(.small)
-                    .disabled(working)
+
+            if !message.isEmpty {
+                InlineStatusText(message: message)
             }
-            if !message.isEmpty { Text(message).font(.callout) }
 
             if backups.isEmpty {
-                Text("No backups yet.")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+                EmptyStatePanel(
+                    icon: "externaldrive.badge.timemachine",
+                    title: "No backups yet",
+                    message: "Close the game before backing up so every save file is copied cleanly."
+                )
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(backups, id: \.self) { url in
-                            HStack {
-                                Text(url.lastPathComponent)
-                                    .font(.body)
-                                Spacer()
-                                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                                    .controlSize(.small)
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("BACKUP")
+                        Spacer()
+                        Text("MODIFIED")
+                            .frame(width: 150, alignment: .trailing)
+                        Text("")
+                            .frame(width: 110)
+                    }
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    Divider().opacity(0.6)
+
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(backups.enumerated()), id: \.element) { idx, url in
+                                if idx > 0 {
+                                    Divider().opacity(0.55).padding(.leading, 14)
+                                }
+                                let modDate = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                                HStack(spacing: 10) {
+                                    Image(systemName: "archivebox.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(Theme.accent)
+                                    Text(url.lastPathComponent)
+                                        .font(.subheadline.weight(.medium))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text(modDate.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "—")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 150, alignment: .trailing)
+                                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                                        .controlSize(.small)
+                                        .frame(width: 110, alignment: .trailing)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                                .modifier(SubtleHoverRow())
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            Divider().padding(.leading, 14)
                         }
                     }
                 }

@@ -258,8 +258,13 @@ final class ModStore: ObservableObject {
         let overrides = (try? fm.contentsOfDirectory(atPath: dir.appendingPathComponent("override").path)) ?? []
         hasOverrideFolder = overrides.contains { !$0.hasPrefix(".") }
         let disabled = readDisabledSet(in: dir)
-        // Enabling a mod brings it back here. Disabled ones stay set aside.
-        if !isLaunching && !gameRunning { OnlineParking.restore(dir, keeping: disabled) }
+        // Enabling a mod brings it back here only when no game process is running.
+        if !isLaunching && !gameRunning {
+            let exeName = gameExePath.isEmpty ? "winmac.exe" : URL(fileURLWithPath: gameExePath).lastPathComponent.lowercased()
+            if !Self.processExists(exeName) {
+                OnlineParking.restore(dir, keeping: disabled)
+            }
+        }
 
         var mods: [InstalledMod] = []
         let scanDirs: [(url: URL, prefix: String)] = [
@@ -315,7 +320,6 @@ final class ModStore: ObservableObject {
         }
         mods.sort { $0.fileName.localizedCaseInsensitiveCompare($1.fileName) == .orderedAscending }
         installedMods = mods
-        checkAndAutoRepatchWinMac()
     }
 
     func inspect(url: URL) {
@@ -696,7 +700,6 @@ final class ModStore: ObservableObject {
             return
         }
         guard prepareModsFolder() else { return }
-        checkAndAutoRepatchWinMac()
         isLaunching = true
         statusMessage = "Launching game with WinMac mods..."
 
@@ -736,6 +739,73 @@ final class ModStore: ObservableObject {
             env["WINMAC_HDR"] = "0"
             env["WINMAC_HDR_MAX_NITS"] = nil
             env["WINMAC_HDR_PAPER_WHITE"] = nil
+        }
+
+        // Performance tab — Tab 1: Audited experimental patches.
+        // Every experimental patch starts DISABLED (false) by default and only activates when the user explicitly turns it on.
+        let ud = UserDefaults.standard
+        func patchBool(_ key: String, defaultValue: Bool) -> Bool {
+            ud.object(forKey: key) == nil ? defaultValue : ud.bool(forKey: key)
+        }
+        env["WINMAC_SERIES_S_POOLS"] = patchBool("perfOptIn_series_s_pools", defaultValue: false) ? "fit" : nil
+        env["WINMAC_DROP_PIPELINE_COPIES"] = patchBool("perfOptIn_drop_pipeline_copies", defaultValue: false) ? "1" : "0"
+        env["WINMAC_ZEROED_SLOT_TABLES"] = patchBool("perfOptIn_zeroed_slot_tables", defaultValue: false) ? "1" : "0"
+        env["WINMAC_SPILL_LIST"] = patchBool("perfOptIn_spill_list", defaultValue: false) ? "1" : "0"
+        env["WINMAC_METAL_SWEEP_SPREAD"] = patchBool("perfOptIn_sweep_spread", defaultValue: false) ? "1" : "0"
+        env["WINMAC_FAST_STREAM_RESOLVE"] = patchBool("perfOptIn_fast_stream_resolve", defaultValue: false) ? "1" : "0"
+        env["WINMAC_FAST_ROW_BOUNDS"] = patchBool("perfOptIn_fast_row_bounds", defaultValue: false) ? "1" : "0"
+        env["WINMAC_LAMP_SHADOWS"] = patchBool("perfOptIn_lamp_shadows", defaultValue: false) ? "3" : "0"
+        env["WINMAC_FAULT_PRIORITY"] = patchBool("perfOptIn_fault_priority", defaultValue: false) ? "1" : "0"
+        env["WINMAC_MTL4_CLAMP_BARRIER"] = patchBool("perfOptIn_clamp_barrier", defaultValue: false) ? "1" : "0"
+        env["WINMAC_REUSE_MFX_PREWARM"] = patchBool("perfOptIn_reuse_mfx_prewarm", defaultValue: false) ? "1" : "0"
+
+        // Performance tab — Tab 2: Graphics & Performance Settings.
+        func applyChoice(_ defaultsKey: String, _ envKey: String) {
+            if let value = ud.string(forKey: defaultsKey), value != "default", !value.isEmpty {
+                env[envKey] = value
+            }
+        }
+        applyChoice("perfOutputSize", "WINMAC_OUTPUT")
+        applyChoice("perfRenderMode", "WINMAC_UPSCALER_MODE")
+        applyChoice("perfUpscaler", "WINMAC_FIDELITYFX_METALFX")
+        applyChoice("perfPresentFilter", "WINMAC_METAL_PRESENT_FILTER")
+        applyChoice("perfRetina", "WINMAC_METAL_RETINA")
+        applyChoice("perfFrameGen", "WINMAC_METALFX_FG")
+        applyChoice("perfFrameGenProject", "WINMAC_METALFX_FG_PROJECT")
+        if patchBool("perf16gbPreset", defaultValue: true) {
+            env["WINMAC_SET"] = "16gb"
+        } else if env["WINMAC_SET"] == "16gb" {
+            env["WINMAC_SET"] = nil
+        }
+        if patchBool("perfSpillShaders", defaultValue: false) {
+            env["WINMAC_SPILL_SHADERS"] = "1"
+        } else if ud.object(forKey: "perfSpillShaders") != nil {
+            env["WINMAC_SPILL_SHADERS"] = "0"
+        }
+        applyChoice("perfMetalGovernor", "WINMAC_METAL_GOVERNOR")
+        applyChoice("perfTexMipDrop", "WINMAC_METAL_TEX_MIP_DROP")
+        if ud.object(forKey: "perfCrowdDensity") != nil {
+            env["WINMAC_CROWD_DENSITY"] = String(format: "%.2f", ud.double(forKey: "perfCrowdDensity"))
+        }
+        if ud.object(forKey: "perfTrafficDensity") != nil {
+            env["WINMAC_TRAFFIC_DENSITY"] = String(format: "%.2f", ud.double(forKey: "perfTrafficDensity"))
+        }
+        if ud.object(forKey: "perfDrawScale") != nil {
+            env["WINMAC_DRAW_SCALE"] = String(format: "%.2f", ud.double(forKey: "perfDrawScale"))
+        }
+        applyChoice("perfFrameRate", "WINMAC_FRAME_RATE")
+        applyChoice("perfDepthOfField", "WINMAC_DEPTH_OF_FIELD")
+        applyChoice("perfVignette", "WINMAC_VIGNETTE")
+        applyChoice("perfDarkEdges", "WINMAC_DARK_EDGES")
+        applyChoice("perfWireOverlay", "WINMAC_WIRE_OVERLAY")
+        applyChoice("perfAudioCushion", "WINMAC_AUDIO_CUSHION_MS")
+        if let prewarmVal = ud.string(forKey: "perfPrewarm"), !prewarmVal.isEmpty {
+            env["WINMAC_PREWARM"] = prewarmVal
+        }
+        if patchBool("perfNoHangWatchdog", defaultValue: false) {
+            env["WINMAC_NO_HANG_WATCHDOG"] = "1"
+        } else if ud.object(forKey: "perfNoHangWatchdog") != nil {
+            env["WINMAC_NO_HANG_WATCHDOG"] = "0"
         }
 
         // Ensure the Online overlay only stays active for multiplayer sessions.
@@ -851,6 +921,15 @@ final class ModStore: ObservableObject {
                 let quitting = quitAfter && p.terminationReason == .exit && p.terminationStatus == 0 && seconds >= 15
                 self?.isLaunching = false
                 FasterMPOverlay.shared.stopTracking()
+                // Ensure the game process has truly exited before restoring isolated Story Mode mods.
+                if let mods = self?.modsDir, let exe = self?.gameExePath {
+                    let exeName = exe.isEmpty ? "winmac.exe" : URL(fileURLWithPath: exe).lastPathComponent.lowercased()
+                    if !Self.processExists(exeName) {
+                        let disabled = self?.readDisabledSet(in: mods) ?? []
+                        OnlineParking.restore(mods, keeping: disabled)
+                    }
+                }
+                self?.refresh()
                 self?.statusMessage = "Game exited (code \(p.terminationStatus)). Log: bench-logs/mod-loader-last.log"
                 if self?.launchIsVanilla != true { self?.reportFailedMods() }
                 self?.sessionEnded(seconds: seconds, quitting: quitting)

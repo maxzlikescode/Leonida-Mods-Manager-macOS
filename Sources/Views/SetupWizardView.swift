@@ -257,26 +257,48 @@ struct SetupWizardView: View {
                 p.arguments = args
                 p.currentDirectoryURL = root
                 var env = ProcessInfo.processInfo.environment
-                env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(NSHomeDirectory())/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+                let home = NSHomeDirectory()
+                var pathParts = ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.cargo/bin"]
+                let toolchains = "\(home)/.rustup/toolchains"
+                if let entries = try? FileManager.default.contentsOfDirectory(atPath: toolchains) {
+                    for entry in entries.sorted().reversed() {
+                        let bin = "\(toolchains)/\(entry)/bin"
+                        if FileManager.default.fileExists(atPath: "\(bin)/cargo") {
+                            pathParts.append(bin)
+                        }
+                    }
+                }
+                pathParts += ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+                env["PATH"] = pathParts.joined(separator: ":")
                 p.environment = env
                 let pipe = Pipe()
                 p.standardOutput = pipe
                 p.standardError = pipe
                 try p.run()
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
                 p.waitUntilExit()
-                let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                let out = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                 return (p.terminationStatus, out)
             }
             let (s1, o1) = try run("/usr/bin/python3", [script.path, root.path, "--features", featureArg])
-            guard s1 == 0 else { throw FasterMP.Failure("Patch failed: \(o1.suffix(220))") }
+            guard s1 == 0 else {
+                let tail = o1.components(separatedBy: "\n").suffix(4).joined(separator: " ")
+                throw FasterMP.Failure("Patch failed: \(tail.isEmpty ? "Unknown error" : tail)")
+            }
             if features.contains("nui") || features.contains("pause_menu") {
                 let mingw = FileManager.default.fileExists(atPath: "/opt/homebrew/bin/x86_64-w64-mingw32-gcc")
                     ? "/opt/homebrew/bin/x86_64-w64-mingw32-gcc" : "/usr/local/bin/x86_64-w64-mingw32-gcc"
                 let (s2, o2) = try run("/bin/sh", ["tools/macos/metal-bridge.sh", "target/metal", mingw])
-                guard s2 == 0 else { throw FasterMP.Failure("Patch failed (Metal bridge): \(o2.suffix(220))") }
+                guard s2 == 0 else {
+                    let tail = o2.components(separatedBy: "\n").suffix(4).joined(separator: " ")
+                    throw FasterMP.Failure("Patch failed (Metal bridge): \(tail.isEmpty ? "Build error" : tail)")
+                }
             }
             let (s3, o3) = try run("/usr/bin/env", ["cargo", "build", "--release", "-p", "winmac", "--target", "x86_64-pc-windows-gnullvm"])
-            guard s3 == 0 else { throw FasterMP.Failure("Patch failed (WinMac build): \(o3.suffix(220))") }
+            guard s3 == 0 else {
+                let tail = o3.components(separatedBy: "\n").suffix(4).joined(separator: " ")
+                throw FasterMP.Failure("Patch failed (WinMac build): \(tail.isEmpty ? "Build error" : tail)")
+            }
             return "Patched and rebuilt WinMac cleanly!"
         }.result
         switch result {

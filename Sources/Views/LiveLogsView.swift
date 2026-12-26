@@ -87,133 +87,179 @@ struct LiveLogsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // Header
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Text("Live Logs")
-                            .font(.title2.weight(.bold))
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader("Live Logs", subtitle: statusSubtitle) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(paused ? Color.orange : (isLive ? Color.green : Color.secondary.opacity(0.5)))
+                            .frame(width: 7, height: 7)
+                        Text(paused ? "Paused" : (isLive ? "Following" : "Waiting"))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+
+                    Button(paused ? "Resume" : "Pause") {
+                        withAnimation(.easeOut(duration: 0.14)) { paused.toggle() }
+                        if !paused { pollOnce() }
+                    }
+                    .controlSize(.small)
+                    Button("Copy") { copyVisible() }
+                        .controlSize(.small)
+                        .disabled(filteredEntries.isEmpty)
+                    Button("Open") {
+                        if let url = activeURL, FileManager.default.fileExists(atPath: url.path) {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(activeURL == nil)
+                    Button("Reveal") {
+                        if let url = activeURL {
+                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(activeURL == nil)
+                    Button("Clear") { entries.removeAll() }
+                        .controlSize(.small)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                // Toolbar
+                HStack(spacing: 10) {
+                    Picker("", selection: $source) {
+                        ForEach(LogSource.allCases) { s in
+                            Text(s.rawValue).tag(s)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(maxWidth: 280)
+
+                    // Severity summary pills (click to filter)
+                    let errCount = entries.filter { $0.kind == .error }.count
+                    let warnCount = entries.filter { $0.kind == .warn }.count
+                    Button {
+                        withAnimation(.easeOut(duration: 0.12)) {
+                            filter = (filter == .warnError) ? .all : .warnError
+                        }
+                    } label: {
                         HStack(spacing: 5) {
-                            Circle()
-                                .fill(paused ? Color.orange : (isLive ? Color.green : Color.secondary.opacity(0.5)))
-                                .frame(width: 7, height: 7)
-                            Text(paused ? "Paused" : (isLive ? "Following" : "Waiting"))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                            Circle().fill(errCount > 0 ? Color.red : Color.secondary.opacity(0.35)).frame(width: 6, height: 6)
+                            Text("\(errCount) err · \(warnCount) warn")
+                                .font(.caption2.weight(.semibold).monospacedDigit())
                         }
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(filter == .warnError ? Color.orange.opacity(0.20) : Color.primary.opacity(0.06)))
+                        .overlay(Capsule().strokeBorder(filter == .warnError ? Color.orange.opacity(0.5) : Theme.border, lineWidth: 0.75))
                     }
-                    Text(statusSubtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer()
-                Button(paused ? "Resume" : "Pause") {
-                    paused.toggle()
-                    if !paused { pollOnce() }
-                }
-                .controlSize(.small)
-                Button("Copy") { copyVisible() }
-                    .controlSize(.small)
-                    .disabled(filteredEntries.isEmpty)
-                Button("Open") {
-                    if let url = activeURL, FileManager.default.fileExists(atPath: url.path) {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
-                .controlSize(.small)
-                .disabled(activeURL == nil)
-                Button("Reveal") {
-                    if let url = activeURL {
-                        NSWorkspace.shared.activateFileViewerSelecting([url])
-                    }
-                }
-                .controlSize(.small)
-                .disabled(activeURL == nil)
-                Button("Clear") {
-                    entries.removeAll()
-                }
-                .controlSize(.small)
-            }
+                    .buttonStyle(.plain)
 
-            // Source, filter, and search controls
-            HStack(spacing: 10) {
-                Picker("", selection: $source) {
-                    ForEach(LogSource.allCases) { s in
-                        Text(s.rawValue).tag(s)
+                    Picker("", selection: $filter) {
+                        ForEach(LogFilter.allCases) { f in
+                            Text(f.rawValue).tag(f)
+                        }
                     }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 320)
-
-                Picker("", selection: $filter) {
-                    ForEach(LogFilter.allCases) { f in
-                        Text(f.rawValue).tag(f)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 120)
-                .controlSize(.small)
-
-                TextField("Filter log lines…", text: $searchText)
-                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .frame(width: 112)
                     .controlSize(.small)
 
-                Toggle("Hide Shaders", isOn: $hideShaders)
-                    .toggleStyle(.checkbox)
-                    .controlSize(.small)
+                    TextField("Search logs…", text: $searchText)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
 
-                Toggle("Auto-scroll", isOn: $autoScroll)
-                    .toggleStyle(.checkbox)
-                    .controlSize(.small)
-            }
+                    Toggle("Shaders", isOn: Binding(get: { !hideShaders }, set: { hideShaders = !$0 }))
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+                        .help("Show shader translation log lines")
 
-            // Log viewport
-            let visible = filteredEntries
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 1) {
-                        if visible.isEmpty {
-                            Text(activeURL == nil
-                                 ? "Select your game folder in Mods / Settings to stream logs."
-                                 : (entries.isEmpty
-                                    ? "Waiting for log output from \(source.rawValue)… Start the game to stream lines live."
-                                    : "No lines match the current filter."))
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .padding(14)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        } else {
-                            ForEach(visible) { entry in
-                                Text(entry.text)
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(color(for: entry.kind))
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 1)
-                                    .id(entry.id)
+                    Toggle("Follow", isOn: $autoScroll)
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+                }
+
+                // True console viewport with line numbers + severity gutter + bottom status bar
+                let visible = filteredEntries
+                VStack(spacing: 0) {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                if visible.isEmpty {
+                                    EmptyStatePanel(
+                                        icon: "terminal",
+                                        title: activeURL == nil
+                                            ? "No log source configured"
+                                            : (entries.isEmpty ? "Waiting for log output" : "No matching lines"),
+                                        message: activeURL == nil
+                                            ? "Select your game folder in Settings to stream logs."
+                                            : (entries.isEmpty
+                                               ? "Start the game to stream \(source.rawValue) lines live."
+                                               : "Clear your search or switch the filter back to All.")
+                                    )
+                                } else {
+                                    ForEach(visible) { entry in
+                                        HStack(alignment: .top, spacing: 8) {
+                                            Rectangle()
+                                                .fill(gutterColor(for: entry.kind))
+                                                .frame(width: 2.5)
+                                            Text("\(entry.id)")
+                                                .font(.system(size: 10, design: .monospaced))
+                                                .foregroundStyle(.tertiary)
+                                                .frame(width: 42, alignment: .trailing)
+                                            Text(entry.text)
+                                                .font(.system(size: 11, design: .monospaced))
+                                                .foregroundStyle(color(for: entry.kind))
+                                                .textSelection(.enabled)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                        }
+                                        .padding(.trailing, 10)
+                                        .padding(.vertical, 1.5)
+                                        .background(entry.kind == .error ? Color.red.opacity(0.08) : (entry.kind == .warn ? Color.orange.opacity(0.05) : Color.clear))
+                                        .id(entry.id)
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 6)
+                        }
+                        .onChange(of: visible.last?.id) { _, lastId in
+                            if autoScroll, let lastId {
+                                proxy.scrollTo(lastId, anchor: .bottom)
                             }
                         }
                     }
-                    .padding(.vertical, 8)
-                }
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.cardFill))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
-                .onChange(of: visible.last?.id) { _, lastId in
-                    if autoScroll, let lastId {
-                        proxy.scrollTo(lastId, anchor: .bottom)
+
+                    Divider().opacity(0.6)
+
+                    // Thin console footer status bar
+                    HStack(spacing: 12) {
+                        Text(activeURL?.lastPathComponent ?? "No file")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(visible.count) shown · \(entries.count) buffered")
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                        Text(ByteCountFormatter.string(fromByteCount: Int64(lastByteCount), countStyle: .file))
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(.tertiary)
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.primary.opacity(0.035))
                 }
+                .background(Color(nsColor: .textBackgroundColor).opacity(0.45))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
             }
+            .padding(24)
         }
-        .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             resetAndStart()
@@ -236,6 +282,14 @@ struct LiveLogsView: View {
             ? ByteCountFormatter.string(fromByteCount: Int64(lastByteCount), countStyle: .file)
             : "0 B"
         return "\(url.lastPathComponent) · \(entries.count) buffered · \(sizeText)"
+    }
+
+    private func gutterColor(for kind: LogEntry.Kind) -> Color {
+        switch kind {
+        case .error: return .red
+        case .warn: return .orange
+        case .info, .dim: return .clear
+        }
     }
 
     private func color(for kind: LogEntry.Kind) -> Color {

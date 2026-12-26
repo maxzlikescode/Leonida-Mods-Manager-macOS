@@ -22,6 +22,7 @@ swiftc -target arm64-apple-macosx15.0 -O \
     "$src/Views/SetupWizardView.swift" \
     "$src/Views/SupportedModsView.swift" \
     "$src/Views/KeybindsView.swift" \
+    "$src/Views/PerformanceView.swift" \
     "$src/Views/LiveLogsView.swift" \
     "$src/Views/BrowseView.swift" \
     "$src/Views/GameBananaView.swift" \
@@ -47,6 +48,9 @@ cp -R Resources/dependencies "$bundle/Resources/"
 cp -R Resources/rpc "$bundle/Resources/"
 cp -R Resources/duo "$bundle/Resources/"
 cp -R Resources/winmac-nui-patch "$bundle/Resources/"
+rm -rf "$bundle/Resources/winmac-perf-patch"
+cp -R Resources/winmac-perf-patch "$bundle/Resources/"
+find "$bundle/Resources" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
 cp Resources/vise-previous.json "$bundle/Resources/"
 mv -f "$work/lua" "$bundle/Resources/rpc/lua"
 mv -f "$work/LeonidaModLoader" "$bundle/MacOS/"
