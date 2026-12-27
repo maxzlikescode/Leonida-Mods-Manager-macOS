@@ -2,7 +2,7 @@ import Darwin
 import SwiftUI
 
 private enum PerformanceTab: String, CaseIterable, Identifiable {
-    case patches = "Patches"
+    case patches = "Optional Patches"
     case settings = "Graphics & Performance Settings"
 
     var id: String { rawValue }
@@ -147,6 +147,7 @@ struct PerformanceView: View {
 
     @AppStorage("perfAudioCushion") private var audioCushion = "default"
     @AppStorage("perfPrewarm") private var prewarm = "auto"
+    @AppStorage("perfWineRuntime") private var wineRuntime = "default"
     @AppStorage("perfNoHangWatchdog") private var noHangWatchdog = false
     @AppStorage("perfFixSkinRgb") private var fixSkinRgb = false
     @AppStorage("perfFixBlackFlicker") private var fixBlackFlicker = false
@@ -940,6 +941,18 @@ struct PerformanceView: View {
                     )
                     Divider().opacity(0.6)
                     pickerRow(
+                        title: "CPU Runtime (Wine)",
+                        subtitle: arm64RuntimeNote,
+                        selection: $wineRuntime,
+                        choices: [
+                            ("default", "Use WinMac Setting"),
+                            ("rosetta", "Rosetta 2 (Default)"),
+                            ("arm64-crossarch", "Native ARM64 · CrossArch"),
+                            ("arm64-fex", "Native ARM64 · FEX"),
+                        ]
+                    )
+                    Divider().opacity(0.6)
+                    pickerRow(
                         title: "Shader Preparation",
                         subtitle: "Controls when shaders compile relative to gameplay.",
                         selection: $prewarm,
@@ -1015,6 +1028,7 @@ struct PerformanceView: View {
                         wireOverlay = "default"
                         audioCushion = "default"
                         prewarm = "auto"
+                        wineRuntime = "default"
                         noHangWatchdog = false
                         fixSkinRgb = false
                         fixBlackFlicker = false
@@ -1223,6 +1237,18 @@ struct PerformanceView: View {
             statusMessage = message
             statusIsWarning = warning
         }
+    }
+
+    private var arm64RuntimeNote: String {
+        let fm = FileManager.default
+        let localWine = store.repoRoot?.appendingPathComponent("target/wine-arm64/bin/wine").path
+        let cachedWine = fm.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Caches/winmac-macos-arm64/target/wine-arm64/bin/wine").path
+        let installed = (localWine.map { fm.fileExists(atPath: $0) } ?? false) || fm.fileExists(atPath: cachedWine)
+        if installed {
+            return "Native ARM64 Wine removes Rosetta 2 overhead for WinMac while running x86-64 mods through CrossArch or FEX."
+        }
+        return "Native ARM64 Wine is not installed yet — run tools/macos/setup-arm64.sh first (or use Rosetta 2)."
     }
 
     private func sectionCard<Content: View>(

@@ -41,6 +41,7 @@ final class ModStore: ObservableObject {
     var updateTask: Task<Void, Never>?
     @Published var customLauncherPath: String = UserDefaults.standard.string(forKey: "launcherPath") ?? ""
     @Published var keybinds: ModKeybindConfig = ModKeybindConfig()
+    @Published var detectedWebViewMods: [WebViewModMatch] = []
 
     var modsDir: URL? {
         // Beside the game executable when there is one, else in the chosen game folder.
@@ -63,7 +64,11 @@ final class ModStore: ObservableObject {
         }
         checkForUpdates()
         watchGame()
-        ModHUD.shared.register({ [weak self] in self?.modStatusText() ?? "" }, hudKey: keybinds.modsHudKey)
+        ModHUD.shared.register(
+            { [weak self] in self?.modStatusText() ?? "" },
+            hudKey: keybinds.modsHudKey,
+            isAllowed: { [weak self] in self?.gameRunning == true }
+        )
         detectGamePath()
         prepareModsFolder()
         loadKeybinds()
@@ -246,11 +251,52 @@ final class ModStore: ObservableObject {
         }
     }
 
+    func compatibilityBadges(for mod: InstalledMod) -> [(text: String, tone: String, detail: String)] {
+        let lower = mod.fileName.lowercased()
+        let stem = (lower as NSString).deletingPathExtension
+        let hasViceHook = installedMods.contains { $0.fileName.lowercased() == "vicehook.dll" && $0.enabled }
+        let hasViseCore = installedMods.contains { $0.fileName.lowercased() == "vise_core.dll" && $0.enabled }
+        var badges: [(String, String, String)] = []
+
+        if let webHit = detectedWebViewMods.first(where: {
+            let bin = URL(fileURLWithPath: $0.binaryPath).lastPathComponent.lowercased()
+            return bin == lower || $0.name.lowercased().contains(stem) || stem.contains($0.name.lowercased().replacingOccurrences(of: "-host", with: ""))
+        }) {
+            let text = webHit.engine == .webView2 ? "WKWebView" : webHit.engine.rawValue
+            badges.append((text, "cyan", "Detected \(webHit.engine.rawValue) host — paired with Leonida's native macOS WKWebView bridge."))
+        }
+
+        if lower.hasSuffix(".asi") && !lower.hasPrefix("vise-") && !hasViceHook {
+            badges.append(("Needs ViceHook", "orange", "ASI plugin requires vicehook.dll enabled to load."))
+        } else if lower.hasPrefix("vise-") && !hasViseCore {
+            badges.append(("Needs VISE", "orange", "VISE plugin requires vise_core.dll enabled to load."))
+        }
+
+        if lower == "sixm.dll" || lower == "sixm_host.dll" {
+            badges.append(("Rosetta", "orange", "Online client is recommended under Rosetta 2."))
+        } else if lower.contains("gta6master") || lower == "homestead.dll" {
+            badges.append(("Rosetta", "orange", "Uses x64 hooks best tested under Rosetta 2."))
+        } else if lower == "vicehook.dll" || lower == "vise_core.dll" || lower == "xinput1_4.dll" {
+            badges.append(("ARM64 OK", "green", "Tested with Native ARM64 Wine / CrossArch (with Leonida auto-patches)."))
+        }
+
+        return badges
+    }
+
     func refresh() {
         guard let dir = modsDir else {
             installedMods = []
+            detectedWebViewMods = []
             hasOverrideFolder = false
             return
+        }
+        Task.detached(priority: .utility) {
+            let found = WebViewBridge.scan(modsDir: dir)
+            await MainActor.run {
+                if self.detectedWebViewMods != found {
+                    self.detectedWebViewMods = found
+                }
+            }
         }
         let fm = FileManager.default
         adoptOldProfiles()
@@ -621,10 +667,19 @@ final class ModStore: ObservableObject {
         let libText = (try? String(contentsOf: libPath, encoding: .utf8)) ?? ""
         let giPath = root.appendingPathComponent("crates/winmac-hle/src/modules/gameinput.rs")
         let giText = (try? String(contentsOf: giPath, encoding: .utf8)) ?? ""
+        let runPath = root.appendingPathComponent("apps/winmac/src/run.rs")
+        let runText = (try? String(contentsOf: runPath, encoding: .utf8)) ?? ""
+        let w12Dir = root.appendingPathComponent("tools/macos/patches-wine12")
+        let missingArm64Patches = fm.fileExists(atPath: w12Dir.path) && (
+            !fm.fileExists(atPath: w12Dir.appendingPathComponent("wine-ntdll-arm64ec-xstate-bounds.patch").path)
+            || !fm.fileExists(atPath: w12Dir.appendingPathComponent("wine-ntdll-arm64ec-rtliseccode-bounds.patch").path)
+        )
         let needsPatch = !mbText.contains("mod_nui_call,")
             || !modsText.contains("start_sixm_copy_watcher")
             || !libText.contains("pub mod nui_stage;")
             || !giText.contains("WINMAC_NO_F7_FP")
+            || !runText.contains("wipe the DOS/PE header before freeing")
+            || missingArm64Patches
         guard needsPatch else { return }
         guard !isAutoRepatching else { return }
         isAutoRepatching = true
@@ -651,7 +706,7 @@ final class ModStore: ObservableObject {
                     return (-1, error.localizedDescription)
                 }
             }
-            let (s1, o1) = run("/usr/bin/python3", [script.path, root.path, "--features", "nui,mod_filter,pause_menu,no_f7_fp"])
+            let (s1, o1) = run("/usr/bin/python3", [script.path, root.path, "--features", "nui,mod_filter,pause_menu,no_f7_fp,ghost_pe_wipe,arm64ec_unwind"])
             guard s1 == 0 else {
                 await MainActor.run {
                     self.isAutoRepatching = false
@@ -670,6 +725,14 @@ final class ModStore: ObservableObject {
                 return
             }
             let (s3, o3) = run("/usr/bin/env", ["cargo", "build", "--release", "-p", "winmac", "--target", "x86_64-pc-windows-gnullvm"])
+            if s3 == 0 {
+                let built = root.appendingPathComponent("target/x86_64-pc-windows-gnullvm/release/winmac.exe")
+                let engineCopy = root.appendingPathComponent("target/engine/x86_64-pc-windows-gnullvm/release/winmac.exe")
+                if fm.fileExists(atPath: built.path), fm.fileExists(atPath: engineCopy.path) {
+                    try? fm.removeItem(at: engineCopy)
+                    try? fm.copyItem(at: built, to: engineCopy)
+                }
+            }
             await MainActor.run {
                 self.isAutoRepatching = false
                 if s3 == 0 {
@@ -724,6 +787,18 @@ final class ModStore: ObservableObject {
                         env[k] = "temporal"
                         env["WINMAC_FSR4"] = "412"
                         env["WINMAC_FSR4_MODE"] = String(v.dropFirst(5))
+                    } else if k == "WINMAC_WINE_RUNTIME" {
+                        switch v {
+                        case "arm64-crossarch":
+                            env["WINMAC_WINE_ARM64"] = "1"
+                            env["WINMAC_ARM64_TRANSLATOR"] = "crossarch"
+                        case "arm64-fex":
+                            env["WINMAC_WINE_ARM64"] = "1"
+                            env["WINMAC_ARM64_TRANSLATOR"] = "fex"
+                        default:
+                            env["WINMAC_WINE_ARM64"] = nil
+                            env["WINMAC_ARM64_TRANSLATOR"] = nil
+                        }
                     } else if k != "WINMAC_PREWARM" {
                         env[k] = v
                     }
@@ -806,8 +881,38 @@ final class ModStore: ObservableObject {
         applyChoice("perfDarkEdges", "WINMAC_DARK_EDGES")
         applyChoice("perfWireOverlay", "WINMAC_WIRE_OVERLAY")
         applyChoice("perfAudioCushion", "WINMAC_AUDIO_CUSHION_MS")
-        if let prewarmVal = ud.string(forKey: "perfPrewarm"), !prewarmVal.isEmpty {
-            env["WINMAC_PREWARM"] = prewarmVal
+        applyChoice("perfPrewarm", "WINMAC_PREWARM")
+        // CPU Runtime override (Rosetta 2 / Native ARM64 CrossArch / Native ARM64 FEX)
+        if let runtime = ud.string(forKey: "perfWineRuntime"), runtime != "default", !runtime.isEmpty {
+            switch runtime {
+            case "arm64-crossarch":
+                env["WINMAC_WINE_ARM64"] = "1"
+                env["WINMAC_ARM64_TRANSLATOR"] = "crossarch"
+            case "arm64-fex":
+                env["WINMAC_WINE_ARM64"] = "1"
+                env["WINMAC_ARM64_TRANSLATOR"] = "fex"
+            case "rosetta":
+                env["WINMAC_WINE_ARM64"] = nil
+                env["WINMAC_ARM64_TRANSLATOR"] = nil
+            default:
+                break
+            }
+        }
+        // Verify Native ARM64 Wine is installed before attempting a CrossArch/FEX launch.
+        if env["WINMAC_WINE_ARM64"] == "1" {
+            let fm = FileManager.default
+            let localArm64 = root.appendingPathComponent("target/wine-arm64/bin/wine").path
+            let cachedArm64 = fm.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Caches/winmac-macos-arm64/target/wine-arm64/bin/wine").path
+            if !fm.fileExists(atPath: localArm64) && !fm.fileExists(atPath: cachedArm64) {
+                isLaunching = false
+                statusMessage = "Native ARM64 Wine is not installed yet. Run tools/macos/setup-arm64.sh (or WinMac.app → Setup → Native ARM64 Wine)."
+                return
+            }
+            // Clear Rosetta-only bridge overrides when running ARM64EC.
+            if env["BRIDGE_DIR"] == "metal-speaker-trial" {
+                env["BRIDGE_DIR"] = nil
+            }
         }
         if patchBool("perfNoHangWatchdog", defaultValue: false) {
             env["WINMAC_NO_HANG_WATCHDOG"] = "1"
@@ -824,6 +929,20 @@ final class ModStore: ObservableObject {
         if patchBool("perfFixBlackFlicker", defaultValue: false) {
             env["WINMAC_METAL_TARGET_EVICT_ANY"] = "0"
             env["WINMAC_WAIT_FOR_CULL"] = "1"
+        }
+        // Export native macOS WKWebView bridge details whenever any installed mod uses WebView2.
+        if let mods = modsDir {
+            let loadOrderURL = mods.appendingPathComponent("loadorder.txt")
+            if FileManager.default.fileExists(atPath: loadOrderURL.path) {
+                env["WINMAC_MODS_LOADORDER"] = "Z:" + loadOrderURL.path.replacingOccurrences(of: "/", with: "\\")
+            }
+            let webMods = WebViewBridge.scan(modsDir: mods)
+            detectedWebViewMods = webMods
+            if !webMods.isEmpty, let host = WebViewBridge.bundledHostURL {
+                env["WINMAC_WEBVIEW2_MAC_HOST"] = host.path
+                env["WINMAC_WEBVIEW2_MODS"] = webMods.map(\.name).joined(separator: ",")
+                env["WINMAC_WEBVIEW2_MANIFEST"] = WebViewBridge.manifestURL.path
+            }
         }
 
         // Ensure the Online overlay only stays active for multiplayer sessions.
@@ -1183,6 +1302,7 @@ final class ModHUD {
     static let shared = ModHUD()
     private var panel: NSPanel?
     private var content: (() -> String)?
+    private var isAllowed: (() -> Bool)?
     private var hotKey: EventHotKeyRef?
     private var fKeyHotKey: EventHotKeyRef?
 
@@ -1204,8 +1324,9 @@ final class ModHUD {
         }
     }
 
-    func register(_ content: @escaping () -> String, hudKey: String = "f2") {
+    func register(_ content: @escaping () -> String, hudKey: String = "f2", isAllowed: (@escaping () -> Bool) = { true }) {
         self.content = content
+        self.isAllowed = isAllowed
         guard hotKey == nil else { return }
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
@@ -1234,6 +1355,10 @@ final class ModHUD {
         if let open = panel {
             open.orderOut(nil)
             panel = nil
+            return
+        }
+        // Only open when Leonida itself launched the active game.
+        if let isAllowed, !isAllowed() {
             return
         }
         let text = content?() ?? "No mods loaded."

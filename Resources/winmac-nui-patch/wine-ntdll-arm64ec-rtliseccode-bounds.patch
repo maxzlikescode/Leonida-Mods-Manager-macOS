@@ -1,0 +1,18 @@
+# Guard ARM64EC RtlIsEcCode against pointers outside EcCodeBitMap bounds.
+#
+# During exception unwinding over a corrupt or non-canonical return address,
+# virtual_unwind / RtlVirtualUnwind2 passes that value straight to RtlIsEcCode.
+# Without an upper-bound check against address_space_limit (0x7fffffff0000),
+# RtlIsEcCode indexes past Peb->EcCodeBitMap, faults inside itself, and enters
+# an infinite recursive exception loop until stack overflow.
+diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -1478,6 +1478,7 @@ BOOLEAN WINAPI RtlIsEcCode( ULONG_PTR ptr )
+ {
+     const UINT64 *map = (const UINT64 *)NtCurrentTeb()->Peb->EcCodeBitMap;
+     ULONG_PTR page = ptr / page_size;
++    if (!map || ptr >= 0x7fffffff0000ull) return FALSE;
+     return (map[page / 64] >> (page & 63)) & 1;
+ }
+ 

@@ -220,18 +220,21 @@ def patch_bridge_and_nui(root: Path, here: Path, features: set[str], dry_run: bo
 
     # Add -framework WebKit on every AppKit link line (both x86_64 .so and arm64 .dylib).
     mb_raw = mb.read_text(encoding="utf-8")
-    if "-framework WebKit" not in mb_raw:
-        if "-framework Foundation -framework AppKit" not in mb_raw:
-            raise RuntimeError(f"Could not find AppKit link flag in {mb}")
-        if not dry_run:
-            atomic_write(
-                mb,
-                mb_raw.replace(
-                    "-framework Foundation -framework AppKit",
-                    "-framework Foundation -framework AppKit -framework WebKit",
-                ),
+    mb_lines = mb_raw.splitlines(keepends=True)
+    webkit_updated = False
+    for idx, line in enumerate(mb_lines):
+        if "-framework Foundation -framework AppKit" in line and "-framework WebKit" not in line:
+            mb_lines[idx] = line.replace(
+                "-framework Foundation -framework AppKit",
+                "-framework Foundation -framework AppKit -framework WebKit",
             )
+            webkit_updated = True
+    if webkit_updated:
+        if not dry_run:
+            atomic_write(mb, "".join(mb_lines))
         changed.append("tools/macos/metal-bridge.sh (-framework WebKit)")
+    elif "-framework WebKit" not in mb_raw:
+        raise RuntimeError(f"Could not find AppKit link flag in {mb}")
 
     # 3. Export mod_bridge and nui_stage in crates/winmac-gpu/src/lib.rs.
     if replace_any_once(
@@ -551,8 +554,103 @@ def patch_no_f7_fp(root: Path, dry_run: bool, changed: list[str]) -> None:
         changed.append("crates/winmac-hle/src/modules/gameinput.rs (WINMAC_NO_F7_FP)")
 
 
+def patch_ghost_pe_wipe(root: Path, dry_run: bool, changed: list[str]) -> None:
+    run_rs = root / "apps/winmac/src/run.rs"
+    if not run_rs.is_file():
+        return
+    if replace_any_once(
+        run_rs,
+        [(
+            "    let original = patching.is_some().then_some(original);",
+            (
+                "    let mut original = original;\n"
+                "    let original = if patching.is_some() {\n"
+                "        Some(original)\n"
+                "    } else {\n"
+                "        let wipe = original.len().min(4096);\n"
+                "        original[..wipe].fill(0);\n"
+                "        drop(original);\n"
+                "        None\n"
+                "    };"
+            ),
+        )],
+        "let wipe = original.len().min(4096);",
+        dry_run=dry_run,
+    ):
+        changed.append("apps/winmac/src/run.rs (wipe original PE header)")
+    if replace_any_once(
+        run_rs,
+        [(
+            (
+                "    let image = winmac_loader::load(&prepared, &images)?;\n"
+                "    // Mapped: the patched bytes (the exe's size, 114 MB) are not needed.\n"
+                "    drop(prepared);"
+            ),
+            (
+                "    let image = winmac_loader::load(&prepared, &images)?;\n"
+                "    // Mapped: wipe the DOS/PE header before freeing so VirtualQuery scanners\n"
+                "    // (e.g. mod loaders) cannot match a retained heap page instead of the\n"
+                "    // real mapped image.\n"
+                "    let mut prepared = prepared;\n"
+                "    let wipe = prepared.bytes.len().min(4096);\n"
+                "    prepared.bytes[..wipe].fill(0);\n"
+                "    drop(prepared);"
+            ),
+        )],
+        "wipe the DOS/PE header before freeing",
+        dry_run=dry_run,
+    ):
+        changed.append("apps/winmac/src/run.rs (wipe prepared PE header)")
+    if replace_any_once(
+        run_rs,
+        [(
+            (
+                "    if let (Some(which), Some(original)) = (patching, original) {\n"
+                "        let wanted = winmac_loader::masked::wanted_from(Some(&which));\n"
+                "        let n =\n"
+                "            winmac_loader::masked::patch(image.base() as u64, image.info(), &original, &wanted);\n"
+                "        println!(\"masked stores  {n} patched to plain stores\");\n"
+                "    }"
+            ),
+            (
+                "    if let (Some(which), Some(mut original)) = (patching, original) {\n"
+                "        let wanted = winmac_loader::masked::wanted_from(Some(&which));\n"
+                "        let n =\n"
+                "            winmac_loader::masked::patch(image.base() as u64, image.info(), &original, &wanted);\n"
+                "        println!(\"masked stores  {n} patched to plain stores\");\n"
+                "        let wipe = original.len().min(4096);\n"
+                "        original[..wipe].fill(0);\n"
+                "        drop(original);\n"
+                "    }"
+            ),
+        )],
+        "Some(mut original)) = (patching, original)",
+        dry_run=dry_run,
+    ):
+        changed.append("apps/winmac/src/run.rs (wipe masked original PE header)")
+
+
+def patch_arm64ec_unwind(root: Path, here: Path, dry_run: bool, changed: list[str]) -> None:
+    dst_dir = root / "tools/macos/patches-wine12"
+    if not dst_dir.is_dir():
+        return
+    for name in (
+        "wine-ntdll-arm64ec-xstate-bounds.patch",
+        "wine-ntdll-arm64ec-rtliseccode-bounds.patch",
+    ):
+        src = here / name
+        dst = dst_dir / name
+        if not src.is_file():
+            continue
+        if dst.is_file() and dst.read_bytes() == src.read_bytes():
+            continue
+        if not dry_run:
+            dst.write_bytes(src.read_bytes())
+        changed.append(f"tools/macos/patches-wine12/{name}")
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Apply WinMac NUI/mod-filter/pause-menu/F7 patches.")
+    parser = argparse.ArgumentParser(description="Apply WinMac NUI/mod-filter/pause-menu/F7/CrossArch patches.")
     parser.add_argument("root", help="Path to the user's WinMac checkout")
     parser.add_argument("--features", default="nui,mod_filter,pause_menu", help="Comma-separated feature list")
     parser.add_argument("--dry-run", action="store_true", help="Verify anchors without modifying files")
@@ -574,6 +672,10 @@ def main() -> int:
             patch_mod_filter(root, args.dry_run, changed)
         if "no_f7_fp" in features:
             patch_no_f7_fp(root, args.dry_run, changed)
+        if "ghost_pe_wipe" in features:
+            patch_ghost_pe_wipe(root, args.dry_run, changed)
+        if "arm64ec_unwind" in features:
+            patch_arm64ec_unwind(root, here, args.dry_run, changed)
     except Exception as exc:
         print(f"Patch error: {exc}", file=sys.stderr)
         return 1
@@ -581,6 +683,21 @@ def main() -> int:
     if args.dry_run:
         print(f"Dry-run OK for {root} ({len(changed)} step(s) would apply)")
     elif changed:
+        # Keep WinMac.app's Setup detection from falsely treating existing ARM64 / FSR 4
+        # bridges as "not installed" when metal-bridge.sh's mtime advances.
+        if any(step.startswith("tools/macos/metal-bridge.sh") for step in changed):
+            mb = root / "tools/macos/metal-bridge.sh"
+            mb_mtime = mb.stat().st_mtime if mb.is_file() else None
+            if mb_mtime is not None:
+                for rel in (
+                    "target/metal-arm64/aarch64-windows/winmac_metal.dll",
+                    "target/metal-fsr4/x86_64-windows/winmac_metal.dll",
+                    "target/metal-fsr4/aarch64-windows/winmac_metal.dll",
+                ):
+                    art = root / rel
+                    if art.is_file() and art.stat().st_mtime < mb_mtime:
+                        os.utime(art, (mb_mtime, mb_mtime))
+                        print(f"note: preserved Setup detection mtime on {rel} (rebuild when convenient to pick up latest bridge patch)")
         print(f"Patched WinMac ({len(changed)} step(s)) in {root}")
     else:
         print(f"Already up to date in {root}")

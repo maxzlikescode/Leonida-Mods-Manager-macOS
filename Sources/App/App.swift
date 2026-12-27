@@ -74,6 +74,15 @@ struct RootView: View {
     private var activeTheme: AppTheme { themeManager.current }
 
     var body: some View {
+        rootWithSheets
+            .overlayPreferenceValue(UpdateAnchor.self) { target in
+                if store.updateVersion != nil {
+                    UpdateOverlay(store: store, target: target, animated: !noAnimations)
+                }
+            }
+    }
+
+    private var rootLayout: some View {
         ZStack {
             windowBackdrop
 
@@ -104,54 +113,68 @@ struct RootView: View {
         }
         .symbolEffectsRemoved(noAnimations)
         .tint(activeTheme.accent)
-        .task {
-            guard autoLaunch, !Self.didAutoLaunch, !showSetupWizard, !store.gameExePath.isEmpty else { return }
-            Self.didAutoLaunch = true
-            launch()
-        }
-        .onChange(of: appearance, initial: true) { _, value in
-            NSApp.appearance = value == "system" ? nil : NSAppearance(named: value == "dark" ? .darkAqua : .aqua)
-        }
-        .sheet(isPresented: $showSetupWizard) {
-            SetupWizardView(store: store, monitor: sixmMonitor) {
-                UserDefaults.standard.set(true, forKey: "hasCompletedSetup")
-                showSetupWizard = false
+    }
+
+    private var rootWithLifecycle: some View {
+        rootLayout
+            .task {
+                guard autoLaunch, !Self.didAutoLaunch, !showSetupWizard, !store.gameExePath.isEmpty else { return }
+                Self.didAutoLaunch = true
+                launch()
             }
-        }
-        .onChange(of: store.pendingReport?.id) {
-            guard let report = store.pendingReport, autoInstallFiles.remove(report.sourceURL) != nil,
-                  report.verdict == .compatible, report.safety == .clean else { return }
-            store.installPending()
-            if store.pendingReport == nil { ZipRecord.save(report) }
-        }
-        .overlayPreferenceValue(UpdateAnchor.self) { target in
-            if store.updateVersion != nil {
-                UpdateOverlay(store: store, target: target, animated: !noAnimations)
+            .onChange(of: appearance, initial: true) { _, value in
+                NSApp.appearance = value == "system" ? nil : NSAppearance(named: value == "dark" ? .darkAqua : .aqua)
             }
-        }
-        .sheet(item: $store.pendingReport) { report in
-            AnalysisSheet(
-                report: report,
-                hasGameDir: store.modsDir != nil,
-                onCancel: { store.cancelPending() },
-                onInstall: {
-                    store.installPending()
-                    // pendingReport is cleared only when the install succeeded.
+            .onChange(of: store.pendingReport?.id) { _, _ in
+                handlePendingReportChange()
+            }
+    }
+
+    private var rootWithSheets: some View {
+        rootWithLifecycle
+            .sheet(isPresented: $showSetupWizard) {
+                SetupWizardView(store: store, monitor: sixmMonitor) {
+                    UserDefaults.standard.set(true, forKey: "hasCompletedSetup")
+                    showSetupWizard = false
+                }
+            }
+            .sheet(item: $store.pendingReport) { report in
+                pendingReportSheet(report)
+            }
+    }
+
+    private func handlePendingReportChange() {
+        guard let report = store.pendingReport,
+              autoInstallFiles.remove(report.sourceURL) != nil,
+              report.verdict == .compatible,
+              report.safety == .clean else { return }
+        store.installPending()
+        if store.pendingReport == nil { ZipRecord.save(report) }
+    }
+
+    @ViewBuilder
+    private func pendingReportSheet(_ report: ModAnalysisReport) -> some View {
+        AnalysisSheet(
+            report: report,
+            hasGameDir: store.modsDir != nil,
+            onCancel: { store.cancelPending() },
+            onInstall: {
+                store.installPending()
+                // pendingReport is cleared only when the install succeeded.
+                if store.pendingReport == nil { ZipRecord.save(report) }
+            }
+        )
+        .overlay {
+            if let names = store.bundledConflict {
+                BundledDependencyDialog(names: names, cancel: { store.bundledConflict = nil }) {
+                    store.installPending(replacingBundled: true)
                     if store.pendingReport == nil { ZipRecord.save(report) }
                 }
-            )
-            .overlay {
-                if let names = store.bundledConflict {
-                    BundledDependencyDialog(names: names, cancel: { store.bundledConflict = nil }) {
-                        store.installPending(replacingBundled: true)
-                        if store.pendingReport == nil { ZipRecord.save(report) }
-                    }
-                    .transition(noAnimations ? .identity : .opacity.combined(with: .scale(scale: 0.98)))
-                }
+                .transition(noAnimations ? .identity : .opacity.combined(with: .scale(scale: 0.98)))
             }
-            .animation(noAnimations ? nil : .easeOut(duration: 0.2), value: store.bundledConflict)
-            .onDisappear { store.bundledConflict = nil }
         }
+        .animation(noAnimations ? nil : .easeOut(duration: 0.2), value: store.bundledConflict)
+        .onDisappear { store.bundledConflict = nil }
     }
 
     @AppStorage("noAnimations") private var noAnimations = false
@@ -828,6 +851,30 @@ struct ModsPageView: View {
 
                 Divider().opacity(0.6)
 
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("COMPATIBILITY")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                    let badges = store.compatibilityBadges(for: mod)
+                    if badges.isEmpty {
+                        Text("No special requirements detected.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(Array(badges.enumerated()), id: \.offset) { _, b in
+                            HStack(alignment: .top, spacing: 6) {
+                                StatusBadge(text: b.text, color: b.tone == "green" ? .green : b.tone == "cyan" ? .cyan : .orange)
+                                Text(b.detail)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+
+                Divider().opacity(0.6)
+
                 VStack(alignment: .leading, spacing: 4) {
                     Text("HOTKEY / NOTES")
                         .font(.system(size: 10, weight: .semibold))
@@ -1124,10 +1171,15 @@ private struct ModGroupRow: View {
         return HStack(spacing: 12) {
             ModIcon(mod: mod)
             VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(mod.enabled ? .primary : .secondary)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(mod.enabled ? .primary : .secondary)
+                        .lineLimit(1)
+                    ForEach(Array(store.compatibilityBadges(for: mod).prefix(2).enumerated()), id: \.offset) { _, b in
+                        StatusBadge(text: b.text, color: b.tone == "green" ? .green : b.tone == "cyan" ? .cyan : .orange)
+                    }
+                }
                 Text(detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)

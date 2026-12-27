@@ -9,15 +9,13 @@ struct SetupWizardView: View {
     @State private var movingForward = true
     @State private var backupNote = ""
     @State private var hasTools = false
-    @State private var patchNUI = true
-    @State private var patchModFilter = true
-    @State private var patchPauseMenu = true
     @State private var patchNoF7FP = true
     @State private var patching = false
+    @State private var autoPatchStarted = false
     @State private var patchMessage = ""
     @AppStorage("saveBackupFolder") private var backupFolder = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let names = ["Start", "Game", "Backups", "Patches", "Updates", "Done"]
+    private let names = ["Start", "Game", "Backups", "Optional Patches", "Updates", "Done"]
 
     private var gameReady: Bool { !store.gameExePath.isEmpty && store.launcherURL != nil }
 
@@ -46,6 +44,7 @@ struct SetupWizardView: View {
             }
             .padding(.horizontal, 32)
             .padding(.top, 22)
+            .padding(.bottom, 12)
 
             Group {
                 switch step {
@@ -79,9 +78,16 @@ struct SetupWizardView: View {
             .controlSize(.large)
             .padding(24)
         }
-        .frame(width: 600, height: 500)
+        .frame(width: 620, height: 548)
         .task {
-            // Keep checking, so the screen changes once Apple's installer finishes.
+            // Auto-apply required core WinMac patches in the background without blocking UI checks.
+            if !autoPatchStarted, store.repoRoot != nil {
+                autoPatchStarted = true
+                await applySelectedPatches(silent: true)
+            }
+        }
+        .task {
+            // Keep checking immediately so the Updates step detects installed Xcode / CLT on open.
             while !Task.isCancelled {
                 let found = await Task.detached { Self.toolsInstalled() }.value
                 if found != hasTools { withAnimation { hasTools = found } }
@@ -103,7 +109,7 @@ struct SetupWizardView: View {
 
     private func page<Content: View>(_ icon: String, _ color: Color, _ title: String, _ subtitle: String,
                                      @ViewBuilder content: () -> Content) -> some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             WizardHeroIcon(name: icon, color: color)
             Text(title).font(.largeTitle.weight(.bold))
             Text(subtitle)
@@ -113,6 +119,8 @@ struct SetupWizardView: View {
                 .fixedSize(horizontal: false, vertical: true)
             content()
         }
+        .padding(.top, 18)
+        .padding(.bottom, 8)
     }
 
     private func card(_ icon: String, _ color: Color, _ title: String, _ detail: String, order: Int) -> some View {
@@ -200,12 +208,12 @@ struct SetupWizardView: View {
     }
 
     private var patchesStep: some View {
-        page("wrench.and.screwdriver.fill", Theme.accent, "Patch WinMac",
-             "Pick the features you want to enable inside your WinMac build.") {
+        page("wrench.and.screwdriver.fill", Theme.accent, "Optional Patches",
+             "Core compatibility patches apply automatically at Setup start.") {
+            card("checkmark.seal.fill", .green, "Core patches applied automatically",
+                 "Online UI, mod filtering, pause menu rendering, ghost PE wipe, and CrossArch unwind fixes.", order: 1)
+
             VStack(alignment: .leading, spacing: 10) {
-                Toggle("Online FasterMP UI (native WKWebView + cursor & arrow-key fix)", isOn: $patchNUI)
-                Toggle("Clean mod disabling & online anti-cheat (skip non-online mods automatically)", isOn: $patchModFilter)
-                Toggle("Allow mods to render in pause menu (e.g. Homestead)", isOn: $patchPauseMenu)
                 Toggle("Disable WinMac F7 first-person keybind (fixes Kerosene & script conflict)", isOn: $patchNoF7FP)
             }
             .padding(14)
@@ -214,11 +222,11 @@ struct SetupWizardView: View {
 
             HStack(spacing: 10) {
                 if patching { ProgressView().controlSize(.small) }
-                Button(patching ? "Patching…" : "Apply Selected Patches") {
-                    Task { await applySelectedPatches() }
+                Button(patching ? "Patching…" : "Apply Optional Patches") {
+                    Task { await applySelectedPatches(silent: false) }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(patching || store.repoRoot == nil || (!patchNUI && !patchModFilter && !patchPauseMenu && !patchNoF7FP))
+                .disabled(patching || store.repoRoot == nil)
             }
             if !patchMessage.isEmpty {
                 Text(patchMessage)
@@ -229,24 +237,20 @@ struct SetupWizardView: View {
         }
     }
 
-    private func applySelectedPatches() async {
+    private func applySelectedPatches(silent: Bool = false) async {
         guard let root = store.repoRoot else {
-            patchMessage = "Choose your WinMac folder in the Game step first."
+            if !silent { patchMessage = "Choose your WinMac folder in the Game step first." }
             return
         }
         guard let patchDir = Bundle.main.resourceURL?.appendingPathComponent("winmac-nui-patch", isDirectory: true) else {
-            patchMessage = "Bundled patch files are missing."
+            if !silent { patchMessage = "Bundled patch files are missing." }
             return
         }
-        var features: [String] = []
-        if patchNUI { features.append("nui") }
-        if patchModFilter { features.append("mod_filter") }
-        if patchPauseMenu { features.append("pause_menu") }
+        var features: [String] = ["nui", "mod_filter", "pause_menu", "ghost_pe_wipe", "arm64ec_unwind"]
         if patchNoF7FP { features.append("no_f7_fp") }
-        guard !features.isEmpty else { return }
 
         patching = true
-        patchMessage = "Applying patches and rebuilding WinMac…"
+        patchMessage = silent ? "Auto-applying core WinMac patches…" : "Applying patches and rebuilding WinMac…"
         defer { patching = false }
         let script = patchDir.appendingPathComponent("apply-nui-patch.py")
         let featureArg = features.joined(separator: ",")
@@ -299,6 +303,13 @@ struct SetupWizardView: View {
                 let tail = o3.components(separatedBy: "\n").suffix(4).joined(separator: " ")
                 throw FasterMP.Failure("Patch failed (WinMac build): \(tail.isEmpty ? "Build error" : tail)")
             }
+            let built = root.appendingPathComponent("target/x86_64-pc-windows-gnullvm/release/winmac.exe")
+            let engineCopy = root.appendingPathComponent("target/engine/x86_64-pc-windows-gnullvm/release/winmac.exe")
+            if FileManager.default.fileExists(atPath: built.path),
+               FileManager.default.fileExists(atPath: engineCopy.path) {
+                try? FileManager.default.removeItem(at: engineCopy)
+                try? FileManager.default.copyItem(at: built, to: engineCopy)
+            }
             return "Patched and rebuilt WinMac cleanly!"
         }.result
         switch result {
@@ -332,6 +343,9 @@ struct SetupWizardView: View {
 
     /// Asks for the Swift compiler's location. This never opens an install prompt.
     private nonisolated static func toolsInstalled() -> Bool {
+        if FileManager.default.isExecutableFile(atPath: "/Library/Developer/CommandLineTools/usr/bin/swiftc") {
+            return true
+        }
         let select = Process()
         select.executableURL = URL(fileURLWithPath: "/usr/bin/xcode-select")
         select.arguments = ["-p"]
@@ -391,14 +405,14 @@ private struct WizardHeroIcon: View {
 
     var body: some View {
         Image(systemName: name)
-            .font(.system(size: 30, weight: .semibold))
+            .font(.system(size: 27, weight: .semibold))
             .foregroundStyle(.white)
-            .frame(width: 62, height: 62)
-            .background(RoundedRectangle(cornerRadius: 16).fill(color.gradient))
-            .shadow(color: color.opacity(0.4), radius: 12, y: 5)
+            .frame(width: 56, height: 56)
+            .background(RoundedRectangle(cornerRadius: 15).fill(color.gradient))
+            .shadow(color: color.opacity(0.35), radius: 10, y: 4)
             .scaleEffect(shown || reduceMotion ? 1 : 0.5)
             .rotationEffect(.degrees(shown || reduceMotion ? 0 : -12))
-            .offset(y: floating ? -4 : 0)
+            .offset(y: floating ? -2 : 2)
             .onAppear {
                 withAnimation(.spring(response: 0.5, dampingFraction: 0.6).delay(0.12)) {
                     shown = true

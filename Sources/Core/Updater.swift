@@ -332,11 +332,16 @@ struct UpdatePopup: View {
                     .disabled(stage == "Cancelling" || stage.hasPrefix("Replacing"))
             } else {
                 ScrollView {
-                    Text(store.updateError ?? store.release?.notes ?? "")
-                        .font(.callout)
-                        .foregroundStyle(store.updateError == nil ? Color.primary : Color.red)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let error = store.updateError {
+                        Text(error)
+                            .font(.callout)
+                            .foregroundStyle(Color.red)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        GitHubMarkdownView(markdown: store.release?.notes ?? "")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 HStack {
                     Button("Install Later") { store.showUpdatePopup = false }.keyboardShortcut(.cancelAction)
@@ -349,9 +354,179 @@ struct UpdatePopup: View {
             }
         }
         .padding(22)
-        .frame(width: 380, height: 340)
+        .frame(width: 460, height: 390)
         .background(RoundedRectangle(cornerRadius: 14).fill(Color(nsColor: .windowBackgroundColor)))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.quaternary))
+    }
+}
+
+/// Renders GitHub-flavored Markdown release notes cleanly (headings, bold/italic,
+/// inline code, fenced code blocks, bullets, numbered lists, blockquotes, links, rules).
+struct GitHubMarkdownView: View {
+    let markdown: String
+
+    private enum Block: Identifiable {
+        case heading(Int, String)
+        case paragraph(String)
+        case bullet(String, Int)
+        case numbered(String, String, Int)
+        case quote(String)
+        case code(String)
+        case rule
+
+        var id: String { UUID().uuidString }
+    }
+
+    private func parseBlocks(_ raw: String) -> [Block] {
+        let lines = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
+
+        var blocks: [Block] = []
+        var i = 0
+        while i < lines.count {
+            let line = lines[i]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+
+            if trimmed.isEmpty {
+                i += 1
+                continue
+            }
+            if trimmed.hasPrefix("```") {
+                var codeLines: [String] = []
+                i += 1
+                while i < lines.count && !lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                    codeLines.append(lines[i])
+                    i += 1
+                }
+                if i < lines.count { i += 1 }
+                blocks.append(.code(codeLines.joined(separator: "\n")))
+                continue
+            }
+            if trimmed == "---" || trimmed == "***" || trimmed == "___" {
+                blocks.append(.rule)
+                i += 1
+                continue
+            }
+            if let range = trimmed.range(of: #"^#{1,6}\s+"#, options: .regularExpression) {
+                let hashes = trimmed[range].prefix(while: { $0 == "#" }).count
+                let text = String(trimmed[range.upperBound...])
+                blocks.append(.heading(hashes, text))
+                i += 1
+                continue
+            }
+            if trimmed.hasPrefix("> ") || trimmed == ">" {
+                var quoteLines: [String] = []
+                while i < lines.count {
+                    let qt = lines[i].trimmingCharacters(in: .whitespaces)
+                    if qt.hasPrefix("> ") {
+                        quoteLines.append(String(qt.dropFirst(2)))
+                        i += 1
+                    } else if qt == ">" {
+                        quoteLines.append("")
+                        i += 1
+                    } else {
+                        break
+                    }
+                }
+                blocks.append(.quote(quoteLines.joined(separator: "\n")))
+                continue
+            }
+            if let range = line.range(of: #"^(\s*)([-*+])\s+"#, options: .regularExpression) {
+                let prefix = String(line[range])
+                let indent = prefix.prefix(while: { $0 == " " || $0 == "\t" }).count / 2
+                let text = String(line[range.upperBound...])
+                blocks.append(.bullet(text, min(indent, 3)))
+                i += 1
+                continue
+            }
+            if let range = line.range(of: #"^(\s*)(\d+\.)\s+"#, options: .regularExpression) {
+                let prefix = String(line[range]).trimmingCharacters(in: .whitespaces)
+                let indent = line[range].prefix(while: { $0 == " " || $0 == "\t" }).count / 2
+                let text = String(line[range.upperBound...])
+                blocks.append(.numbered(prefix, text, min(indent, 3)))
+                i += 1
+                continue
+            }
+            var paraLines: [String] = [trimmed]
+            i += 1
+            while i < lines.count {
+                let next = lines[i].trimmingCharacters(in: .whitespaces)
+                if next.isEmpty
+                    || next.hasPrefix("#")
+                    || next.hasPrefix("```")
+                    || next.hasPrefix("> ")
+                    || next == "---" || next == "***" || next == "___"
+                    || next.range(of: #"^([-*+]|\d+\.)\s+"#, options: .regularExpression) != nil {
+                    break
+                }
+                paraLines.append(next)
+                i += 1
+            }
+            blocks.append(.paragraph(paraLines.joined(separator: " ")))
+        }
+        return blocks
+    }
+
+    private func inlineText(_ text: String) -> Text {
+        if let attr = try? AttributedString(
+            markdown: text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        ) {
+            return Text(attr)
+        }
+        return Text(text)
+    }
+
+    var body: some View {
+        let blocks = parseBlocks(markdown)
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                switch block {
+                case .heading(let level, let text):
+                    inlineText(text)
+                        .font(level == 1 ? .title3.weight(.bold) : level == 2 ? .headline.weight(.bold) : .subheadline.weight(.semibold))
+                        .padding(.top, level <= 2 ? 6 : 2)
+                case .paragraph(let text):
+                    inlineText(text)
+                        .font(.callout)
+                        .foregroundStyle(.primary)
+                case .bullet(let text, let indent):
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        Text("•").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+                        inlineText(text).font(.callout)
+                    }
+                    .padding(.leading, CGFloat(indent * 14))
+                case .numbered(let num, let text, let indent):
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(num).font(.callout.weight(.medium)).foregroundStyle(.secondary)
+                        inlineText(text).font(.callout)
+                    }
+                    .padding(.leading, CGFloat(indent * 14))
+                case .quote(let text):
+                    HStack(alignment: .top, spacing: 10) {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(Color.accentColor.opacity(0.6))
+                            .frame(width: 3)
+                        inlineText(text)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                case .code(let code):
+                    Text(code)
+                        .font(.system(.caption, design: .monospaced))
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
+                case .rule:
+                    Divider().padding(.vertical, 4)
+                }
+            }
+        }
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -51,7 +51,20 @@ final class FasterMPOverlay: ObservableObject {
     private var activeModsDir: URL?
     private var keyMonitor: Any?
     private var nuiListener: NWListener?
-    private var nuiPort: UInt16 = 47821
+    private var nuiPort: UInt16 = {
+        if let raw = ProcessInfo.processInfo.environment["LEONIDA_NUI_PORT"],
+           let parsed = UInt16(raw), parsed >= 1024 {
+            return parsed
+        }
+        let saved = UserDefaults.standard.integer(forKey: "nuiLoopbackPort")
+        if saved >= 1024 && saved <= 65535 {
+            return UInt16(saved)
+        }
+        return 47821
+    }()
+
+    /// Active loopback port once the listener successfully binds.
+    var activeLoopbackPort: UInt16 { nuiPort }
 
     private init() {
         startLoopbackServer()
@@ -63,23 +76,40 @@ final class FasterMPOverlay: ObservableObject {
     ///   POST /hud   {...HUDState fields...}          -> updates the native HUD card
     ///   POST /msg   <json>                           -> dispatches MessageEvent('message')
     ///   POST /reset                                  -> clears current server state
-    private func startLoopbackServer() {
-        guard nuiListener == nil, let port = NWEndpoint.Port(rawValue: nuiPort) else { return }
+    private func startLoopbackServer(offset: UInt16 = 0) {
+        guard nuiListener == nil, offset <= 10 else { return }
+        let candidatePort = nuiPort &+ offset
+        guard let port = NWEndpoint.Port(rawValue: candidatePort) else { return }
         let params = NWParameters.tcp
         params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: port)
-        guard let listener = try? NWListener(using: params) else { return }
+        guard let listener = try? NWListener(using: params) else {
+            startLoopbackServer(offset: offset + 1)
+            return
+        }
+        listener.stateUpdateHandler = { [weak self] state in
+            if case .failed = state {
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.nuiListener?.cancel()
+                    self.nuiListener = nil
+                    self.startLoopbackServer(offset: offset + 1)
+                }
+            }
+        }
         listener.newConnectionHandler = { [weak self] conn in
+            let weakOwner = self
             conn.start(queue: .main)
             conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
                 guard let data, let raw = String(data: data, encoding: .utf8) else { conn.cancel(); return }
                 Task { @MainActor in
-                    let status = self?.handleHTTP(raw) ?? "404 Not Found"
+                    let status = weakOwner?.handleHTTP(raw) ?? "404 Not Found"
                     let resp = "HTTP/1.1 \(status)\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
                     conn.send(content: Data(resp.utf8), completion: .contentProcessed { _ in conn.cancel() })
                 }
             }
         }
         listener.start(queue: .main)
+        nuiPort = candidatePort
         nuiListener = listener
     }
 

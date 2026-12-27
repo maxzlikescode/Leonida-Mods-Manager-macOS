@@ -1,0 +1,89 @@
+diff --git a/dlls/ntdll/unwind.c b/dlls/ntdll/unwind.c
+index 7fd4bab..f112e05 100644
+--- a/dlls/ntdll/unwind.c
++++ b/dlls/ntdll/unwind.c
+@@ -493,7 +493,9 @@ static void process_unwind_codes( BYTE *ptr, BYTE *end, ARM64_NT_CONTEXT *contex
+         {
+             DWORD flags = context->ContextFlags & ~CONTEXT_UNWOUND_TO_CALL;
+             ARM64EC_NT_CONTEXT *src_ctx = (ARM64EC_NT_CONTEXT *)context->Sp;
+-            context_x64_to_arm( context, src_ctx );
++            ARM64EC_NT_CONTEXT copy = *src_ctx;
++            copy.ContextFlags &= ~0x40; /* Clear xstate flag: no CONTEXT_EX guaranteed on stack frame. */
++            context_x64_to_arm( context, &copy );
+             context->ContextFlags = flags | (src_ctx->ContextFlags & CONTEXT_UNWOUND_TO_CALL);
+             if (ptrs) for (i = 8; i < 16; i++) (&ptrs->D8)[i - 8] = &src_ctx->V[i].Low;
+             *final_pc_from_lr = FALSE;
+@@ -2073,11 +2075,17 @@ NTSTATUS WINAPI RtlVirtualUnwind2( ULONG type, ULONG_PTR base, ULONG_PTR pc,
+         ARM64_NT_CONTEXT arm_context;
+         NTSTATUS status;
+ 
+-        if ((status = context_x64_to_arm( &arm_context, (ARM64EC_NT_CONTEXT *)context ))) return status;
++        /* Clear xstate flag: unwind callers may pass a plain CONTEXT without CONTEXT_EX. */
++        context->ContextFlags &= ~0x40;
++        if ((status = context_x64_to_arm( &arm_context, (ARM64EC_NT_CONTEXT *)context )))
++        {
++            context->ContextFlags = flags;
++            return status;
++        }
+         status = RtlVirtualUnwind2_arm64( type, base, pc, (ARM64_RUNTIME_FUNCTION *)function,
+                                           &arm_context, NULL, data, frame_ret, NULL,
+                                           limit_low, limit_high, handler_ret, flags );
+-        context_arm_to_x64( (ARM64EC_NT_CONTEXT *)context, &arm_context, context->ContextFlags );
++        context_arm_to_x64( (ARM64EC_NT_CONTEXT *)context, &arm_context, flags & ~0x40 );
+         context->ContextFlags = flags | (arm_context.ContextFlags & CONTEXT_UNWOUND_TO_CALL);
+         return status;
+     }
+diff --git a/dlls/ntdll/unwind.h b/dlls/ntdll/unwind.h
+index 1341f4b..74d2ad6 100644
+--- a/dlls/ntdll/unwind.h
++++ b/dlls/ntdll/unwind.h
+@@ -176,13 +176,20 @@ static inline NTSTATUS context_x64_to_arm( ARM64_NT_CONTEXT *arm_ctx, const ARM6
+     if ((ec_ctx->ContextFlags & CONTEXT_AMD64_XSTATE) == CONTEXT_AMD64_XSTATE)
+     {
+         CONTEXT_EX *context_ex = (CONTEXT_EX *)(ec_ctx + 1);
+-        XSTATE *xstate = (XSTATE *)((char *)context_ex + context_ex->XState.Offset);
+-        if (context_ex->XState.Length < sizeof(XSAVE_AREA_HEADER) || context_ex->XState.Length > sizeof(*xstate))
+-            status = STATUS_INVALID_PARAMETER;
+-        else if (xstate->Mask & XSTATE_MASK_AVX & RtlGetEnabledExtendedFeatures( XSTATE_MASK_AVX ))
++        /* Verify a real CONTEXT_EX trailer exists before following XState.Offset. */
++        if (context_ex->Legacy.Offset == -(LONG)sizeof(CONTEXT) &&
++            context_ex->Legacy.Length >= sizeof(CONTEXT) &&
++            context_ex->XState.Offset > 0 &&
++            context_ex->XState.Offset <= 0x1000)
+         {
+-            if (context_ex->XState.Length == sizeof(*xstate)) ymm = &xstate->YmmContext;
+-            else status = STATUS_BUFFER_OVERFLOW;
++            XSTATE *xstate = (XSTATE *)((char *)context_ex + context_ex->XState.Offset);
++            if (context_ex->XState.Length < sizeof(XSAVE_AREA_HEADER) || context_ex->XState.Length > sizeof(*xstate))
++                status = STATUS_INVALID_PARAMETER;
++            else if (xstate->Mask & XSTATE_MASK_AVX & RtlGetEnabledExtendedFeatures( XSTATE_MASK_AVX ))
++            {
++                if (context_ex->XState.Length == sizeof(*xstate)) ymm = &xstate->YmmContext;
++                else status = STATUS_BUFFER_OVERFLOW;
++            }
+         }
+     }
+     if (ymm) memcpy( &arm_ctx->V[16], ymm, sizeof(*ymm) );
+@@ -242,11 +249,17 @@ static inline void context_arm_to_x64( ARM64EC_NT_CONTEXT *ec_ctx, const ARM64_N
+     if ((ec_ctx->ContextFlags & CONTEXT_AMD64_XSTATE) == CONTEXT_AMD64_XSTATE)
+     {
+         CONTEXT_EX *context_ex = (CONTEXT_EX *)(ec_ctx + 1);
+-        XSTATE *xstate = (XSTATE *)((char *)context_ex + context_ex->XState.Offset);
+-        xstate->Mask &= XSTATE_MASK_AVX;
+-        xstate->CompactionMask = 0;
+-        if (xstate->Mask & XSTATE_MASK_AVX)
+-            memcpy( &xstate->YmmContext, &arm_ctx->V[16], sizeof(xstate->YmmContext) );
++        if (context_ex->Legacy.Offset == -(LONG)sizeof(CONTEXT) &&
++            context_ex->Legacy.Length >= sizeof(CONTEXT) &&
++            context_ex->XState.Offset > 0 &&
++            context_ex->XState.Offset <= 0x1000)
++        {
++            XSTATE *xstate = (XSTATE *)((char *)context_ex + context_ex->XState.Offset);
++            xstate->Mask &= XSTATE_MASK_AVX;
++            xstate->CompactionMask = 0;
++            if (xstate->Mask & XSTATE_MASK_AVX)
++                memcpy( &xstate->YmmContext, &arm_ctx->V[16], sizeof(xstate->YmmContext) );
++        }
+     }
+ }
+ 

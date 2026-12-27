@@ -8,48 +8,24 @@ struct ModKeybindConfig: Codable, Equatable {
     var vincoMenuKey: String = "f4"
 }
 
-private struct ExternalKeybind: Identifiable, Sendable {
-    enum Source: Sendable {
-        case ini(url: URL, key: String)
-        case script(url: URL, originalKey: String)
-        case readOnly
-    }
-
-    let id: String
-    let modName: String
-    let action: String
-    let sourceLabel: String
-    let source: Source
-    var value: String
-
-    var isEditable: Bool {
-        if case .readOnly = source { return false }
-        return true
-    }
-}
-
-private struct BinaryKeyHint: Identifiable, Sendable {
-    let id: String
-    let modName: String
-    let hints: String
-}
-
 struct KeybindsView: View {
     private enum Scope: String, CaseIterable, Identifiable {
-        case all = "All"
-        case loader = "Loader & Online"
-        case configs = "Mod Configs"
-        case hints = "Binary Hints"
+        case grouped = "By Mod"
+        case diagnostics = "DLL & Scan Diagnostics"
         var id: String { rawValue }
     }
 
     @ObservedObject var store: ModStore
-    @State private var scope: Scope = .all
-    @State private var external: [ExternalKeybind] = []
-    @State private var binaryHints: [BinaryKeyHint] = []
+    @State private var scope: Scope = .grouped
+    @State private var bindings: [DiscoveredKeybind] = []
+    @State private var binaryReports: [BinaryScanReport] = []
+    @State private var filesScanned = 0
+    @State private var lastScanMs = 0
     @State private var scanning = false
     @State private var statusMessage = ""
     @State private var searchText = ""
+    @State private var selectedKeyId: String? = "f8"
+    @State private var expandedGroups: Set<String> = ["leonida-loader"]
 
     private static let loaderKeys = [
         "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12"
@@ -58,47 +34,55 @@ struct KeybindsView: View {
     private static let modKeys = [
         "auto", "none",
         "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
-        "Home", "End", "Page Up", "Page Down", "PageUp", "PageDown", "Delete", "Insert", "Pause", "Scroll Lock",
-        "B", "C", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R",
-        "T", "U", "V", "X", "Y", "Z",
+        "Home", "End", "Page Up", "Page Down", "Delete", "Insert", "Space", "Return", "Escape",
+        "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R",
+        "S", "T", "U", "V", "W", "X", "Y", "Z",
     ]
 
-    private var filteredExternalIndices: [Int] {
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return Array(external.indices) }
-        return external.indices.filter {
-            let item = external[$0]
-            return item.modName.localizedCaseInsensitiveContains(q)
-                || item.action.localizedCaseInsensitiveContains(q)
-                || item.value.localizedCaseInsensitiveContains(q)
-                || item.sourceLabel.localizedCaseInsensitiveContains(q)
-        }
+    private var usageMap: [String: KeyUsageState] {
+        KeybindAnalyzer.usageMap(for: bindings)
     }
 
-    private var conflicts: [String] {
-        var map: [String: [String]] = [:]
-        func add(_ raw: String, _ label: String) {
-            let norm = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if norm.isEmpty || norm == "auto" || norm == "none" || norm == "0" || norm == "false" || norm == "true" { return }
-            map[norm, default: []].append(label)
-        }
-        add(store.keybinds.modsHudKey, "Mod Status HUD")
-        add(store.keybinds.sixmMenuKey, "Online / SixM Menu")
-        add(store.keybinds.sixmConsoleKey, "Online / SixM Console")
-        for item in external {
-            add(item.value, "\(item.modName): \(item.action)")
-        }
-        return map
-            .filter { $0.value.count > 1 }
-            .sorted { $0.key < $1.key }
-            .map { "\($0.key.uppercased()) is used by \($0.value.joined(separator: ", "))" }
+    private var conflictKeyCount: Int {
+        usageMap.values.filter {
+            if case .conflict = $0 { return true }
+            return false
+        }.count
+    }
+
+    private var activeKeyCount: Int {
+        usageMap.count
+    }
+
+    private var matchingIndices: [Int] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return Array(bindings.indices) }
+        return bindings.indices.filter { KeybindAnalyzer.matches(query: q, binding: bindings[$0]) }
+    }
+
+    private var groups: [KeybindModGroup] {
+        KeybindAnalyzer.groups(for: bindings, matchingIndices: matchingIndices, usage: usageMap)
+    }
+
+    private var isSearching: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var selectedKeyBindings: [DiscoveredKeybind] {
+        guard let kid = selectedKeyId else { return [] }
+        return KeybindAnalyzer.bindingsUsing(keyId: kid, in: bindings)
+    }
+
+    private func isGroupExpanded(_ groupId: String) -> Bool {
+        // Automatically reveal matching groups while searching!
+        isSearching || expandedGroups.contains(groupId)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PageHeader(
                 "Keybinds",
-                subtitle: "Scans .ini, .cfg, .json, .toml, scripts, and plugin binaries inside mods/."
+                subtitle: "Interactive 100% Mac mechanical keyboard with multi-stage config, script, .NET, and native PE DLL inspection."
             ) {
                 HStack(spacing: 8) {
                     if scanning {
@@ -115,16 +99,43 @@ struct KeybindsView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 12) {
-                InlineNotice("Experimental feature — editing detected mod configs or scripts may corrupt those files.", tone: .warning)
+            VStack(alignment: .leading, spacing: 16) {
+                // Hero: MASSIVE floating Blender 3D Full-Size Mac Keyboard (no dark box behind it)
+                VStack(alignment: .leading, spacing: 12) {
+                    Keyboard3DView(
+                        usageMap: usageMap,
+                        selectedKeyId: selectedKeyId,
+                        onSelectKey: { kid in
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                selectedKeyId = kid
+                            }
+                        }
+                    )
+                    .frame(maxWidth: .infinity, minHeight: 300, idealHeight: 340, maxHeight: 400)
+                    .padding(.vertical, 6)
+                    .shadow(color: Color.black.opacity(0.36), radius: 22, x: 0, y: 12)
 
-                if !conflicts.isEmpty {
-                    InlineNotice(conflicts.joined(separator: "  ·  "), tone: .warning)
+                    // Clean compact legend bar
+                    HStack(spacing: 14) {
+                        legendDot(color: Color.secondary.opacity(0.45), label: "Unused")
+                        legendDot(color: Color(red: 0.20, green: 0.80, blue: 0.40), label: "1 Mod (No Conflict)")
+                        legendDot(color: Color(red: 0.92, green: 0.26, blue: 0.26), label: "2+ Mods (Conflict)")
+                        Spacer()
+                        Text("\(activeKeyCount) keys used · \(conflictKeyCount) conflict\(conflictKeyCount == 1 ? "" : "s")")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(conflictKeyCount > 0 ? Color.orange : .secondary)
+                    }
+                    .padding(.horizontal, 4)
+
+                    // Selected Key Details strip cleanly underneath the massive keyboard
+                    selectedKeyPanel
                 }
 
-                // Scope tabs + filter bar
+                InlineNotice("Experimental feature — editing detected mod configs or scripts may corrupt those files.", tone: .warning)
+
+                // Scope tabs + Search bar
                 HStack(spacing: 10) {
-                    Picker("Scope", selection: Binding(
+                    Picker("View", selection: Binding(
                         get: { scope },
                         set: { next in
                             withAnimation(.easeOut(duration: 0.14)) { scope = next }
@@ -139,145 +150,25 @@ struct KeybindsView: View {
                     .fixedSize()
                     .controlSize(.small)
 
-                    TextField("Filter by mod, action, file, or key…", text: $searchText)
+                    TextField("Search mod, action, key, modifier (e.g. Command, K, F8), or file…", text: $searchText)
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.small)
+
+                    if !searchText.isEmpty {
+                        Button("Clear") { searchText = "" }
+                            .controlSize(.small)
+                    }
                 }
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        // Built-in loader hotkeys
-                        if scope == .all || scope == .loader {
-                            SectionSurface(title: "Mod Loader & Online", systemImage: "keyboard") {
-                                VStack(spacing: 8) {
-                                    loaderKeyRow("Mod Status HUD (global overlay)", selection: $store.keybinds.modsHudKey)
-                                    Divider().opacity(0.55)
-                                    loaderKeyRow("Online / SixM Menu", selection: $store.keybinds.sixmMenuKey)
-                                    Divider().opacity(0.55)
-                                    loaderKeyRow("Online / SixM Console", selection: $store.keybinds.sixmConsoleKey)
-                                }
-                            }
-                        }
-
-                        // Unified dense table for auto-discovered keybinds
-                        if scope == .all || scope == .configs {
-                            let indices = filteredExternalIndices
-                            if !indices.isEmpty {
-                                VStack(spacing: 0) {
-                                    HStack(spacing: 10) {
-                                        Text("MOD / ACTION")
-                                        Spacer()
-                                        Text("SOURCE")
-                                            .frame(width: 190, alignment: .leading)
-                                        Text("BINDING")
-                                            .frame(width: 136, alignment: .trailing)
-                                    }
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(.tertiary)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    Divider().opacity(0.6)
-
-                                    ForEach(Array(indices.enumerated()), id: \.element) { pos, idx in
-                                        if pos > 0 { Divider().opacity(0.45).padding(.leading, 14) }
-                                        HStack(spacing: 10) {
-                                            VStack(alignment: .leading, spacing: 1) {
-                                                Text(external[idx].action)
-                                                    .font(.subheadline.weight(.medium))
-                                                    .lineLimit(1)
-                                                Text(external[idx].modName)
-                                                    .font(.caption2)
-                                                    .foregroundStyle(.secondary)
-                                                    .lineLimit(1)
-                                            }
-                                            Spacer()
-                                            Text(external[idx].sourceLabel)
-                                                .font(.caption2.monospaced())
-                                                .foregroundStyle(.tertiary)
-                                                .lineLimit(1)
-                                                .truncationMode(.middle)
-                                                .frame(width: 190, alignment: .leading)
-                                            Group {
-                                                if external[idx].isEditable {
-                                                    Picker("", selection: $external[idx].value) {
-                                                        ForEach(optionsIncluding(external[idx].value), id: \.self) { opt in
-                                                            Text(opt).tag(opt)
-                                                        }
-                                                    }
-                                                    .labelsHidden()
-                                                    .controlSize(.small)
-                                                    .frame(width: 136)
-                                                } else {
-                                                    HStack {
-                                                        Spacer()
-                                                        StatusBadge(text: external[idx].value)
-                                                    }
-                                                    .frame(width: 136)
-                                                }
-                                            }
-                                        }
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 7)
-                                        .modifier(SubtleHoverRow())
-                                    }
-                                }
-                                .background(Theme.cardFill)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
-                            } else if !scanning {
-                                EmptyStatePanel(
-                                    icon: "keyboard",
-                                    title: external.isEmpty ? "No mod keybind configs found" : "No keybinds match your filter",
-                                    message: external.isEmpty
-                                        ? "Install a mod with an .ini, .cfg, or script keybind file and click Rescan."
-                                        : "Try clearing the filter text above.",
-                                    minHeight: 140
-                                )
-                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
-                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
-                            }
-                        }
-
-                        // Read-only DLL/ASI binary hint inspector
-                        if scope == .all || scope == .hints {
-                            if !binaryHints.isEmpty {
-                                VStack(spacing: 0) {
-                                    HStack {
-                                        Text("PLUGIN BINARY")
-                                        Spacer()
-                                        Text("DETECTED KEY TOKENS (READ-ONLY)")
-                                    }
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(.tertiary)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    Divider().opacity(0.6)
-
-                                    ForEach(Array(binaryHints.enumerated()), id: \.element.id) { idx, hint in
-                                        if idx > 0 { Divider().opacity(0.45).padding(.leading, 14) }
-                                        HStack {
-                                            Text(hint.modName).font(.subheadline.weight(.medium))
-                                            Spacer()
-                                            Text(hint.hints)
-                                                .font(.caption.monospaced())
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                        }
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 8)
-                                        .modifier(SubtleHoverRow())
-                                    }
-                                }
-                                .background(Theme.cardFill)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
-                            } else if scope == .hints && !scanning {
-                                EmptyStatePanel(icon: "magnifyingglass", title: "No binary hints found", message: "Enabled plugins with detectable key constants appear here.", minHeight: 140)
-                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
-                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
-                            }
+                    VStack(alignment: .leading, spacing: 10) {
+                        if scope == .grouped {
+                            groupedBindingsContent
+                        } else {
+                            diagnosticsContent
                         }
                     }
+                    .padding(.bottom, 6)
                 }
 
                 HStack {
@@ -285,6 +176,7 @@ struct KeybindsView: View {
                         store.keybinds = ModKeybindConfig()
                         store.saveKeybinds()
                         ModHUD.shared.updateHudKey(store.keybinds.modsHudKey)
+                        loadAll()
                         statusMessage = "Reset loader keybinds to defaults (F2, F8, F9)."
                     }
                     .controlSize(.small)
@@ -292,30 +184,393 @@ struct KeybindsView: View {
                     if !statusMessage.isEmpty {
                         InlineStatusText(message: statusMessage, isWarning: statusMessage.hasPrefix("Failed"))
                     } else {
-                        Text("Mac tip: press Fn + F-key unless standard function keys are enabled.")
-                            .font(.caption2)
+                        Text("\(filesScanned) files inspected in \(lastScanMs) ms · Click any 3D keycap to inspect")
+                            .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 }
             }
-            .padding(24)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 20)
         }
         .onAppear(perform: loadAll)
         .onChange(of: store.modsDir) { loadAll() }
     }
 
-    private func loaderKeyRow(_ title: String, selection: Binding<String>) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Picker("", selection: selection) {
-                ForEach(Self.loaderKeys, id: \.self) { key in
-                    Text(key.uppercased()).tag(key)
+    // MARK: - Selected Key Details Panel
+
+    private var selectedKeyPanel: some View {
+        let spec = selectedKeyId.flatMap { KeyNormalizer.spec(for: $0) }
+        let items = selectedKeyBindings
+        let usage = selectedKeyId.flatMap { usageMap[$0] } ?? .unused
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(spec?.label ?? "Select a Key")
+                        .font(.headline.weight(.semibold))
+                    if let spec {
+                        Text("ID: \(spec.id)")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                Spacer()
+                usageBadge(for: usage)
+            }
+
+            Divider().opacity(0.6)
+
+            if items.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "keyboard")
+                        .font(.title3)
+                        .foregroundStyle(.tertiary)
+                    Text("No mods use this key.")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Text("Click any highlighted green or red keycap to inspect its bindings.")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, minHeight: 68)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if case .conflict(let names) = usage {
+                            HStack(spacing: 6) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.red)
+                                Text("Conflict across \(names.count) mods: \(names.joined(separator: ", "))")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(.red)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(Color.red.opacity(0.09)))
+                        }
+
+                        ForEach(items) { item in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(item.modName)
+                                        .font(.caption.weight(.semibold))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    if let sc = item.shortcut {
+                                        Text(sc.displayString)
+                                            .font(.caption2.weight(.semibold).monospaced())
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Capsule().fill(Color.primary.opacity(0.08)))
+                                    }
+                                }
+                                Text(item.action)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                HStack(spacing: 6) {
+                                    Text(item.method.rawValue)
+                                        .font(.system(size: 9, weight: .medium))
+                                        .foregroundStyle(.tertiary)
+                                    Text("· \(item.confidence.rawValue)")
+                                        .font(.system(size: 9, weight: .medium))
+                                        .foregroundStyle(item.confidence == .confirmed ? Theme.accent : .orange)
+                                }
+                                if let idx = bindings.firstIndex(where: { $0.id == item.id }), bindings[idx].isEditable {
+                                    rebindPicker(for: idx)
+                                        .padding(.top, 2)
+                                }
+                            }
+                            .padding(9)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.04)))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.6))
+                        }
+                    }
+                }
+                .frame(maxHeight: 120)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+    }
+
+    // MARK: - Grouped Keybinds List
+
+    private var groupedBindingsContent: some View {
+        Group {
+            if groups.isEmpty && !scanning {
+                EmptyStatePanel(
+                    icon: "keyboard",
+                    title: bindings.isEmpty ? "No keybinds detected" : "No keybinds match your search",
+                    message: bindings.isEmpty
+                        ? "Install mods and click Rescan to inspect configs, scripts, and plugin binaries."
+                        : "Try clearing the search query or checking DLL & Scan Diagnostics.",
+                    minHeight: 150
+                )
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+            } else {
+                ForEach(groups) { group in
+                    let expanded = isGroupExpanded(group.id)
+                    VStack(spacing: 0) {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                if expandedGroups.contains(group.id) {
+                                    expandedGroups.remove(group.id)
+                                } else {
+                                    expandedGroups.insert(group.id)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 12)
+                                Text(group.modName)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                if group.hasConflict {
+                                    Text("Conflict")
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(Color.red.opacity(0.14)))
+                                        .foregroundStyle(.red)
+                                }
+                                if isSearching {
+                                    Text("Match")
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(Theme.accent)
+                                }
+                                Spacer()
+                                Text("\(group.count) \(group.count == 1 ? "binding" : "bindings")")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .modifier(SubtleHoverRow())
+
+                        if expanded {
+                            Divider().opacity(0.6)
+                            ForEach(Array(group.bindingIndices.enumerated()), id: \.element) { pos, idx in
+                                if pos > 0 { Divider().opacity(0.45).padding(.leading, 34) }
+                                bindingRow(idx)
+                            }
+                        }
+                    }
+                    .background(Theme.cardFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
                 }
             }
-            .labelsHidden()
-            .frame(width: 110)
-            .controlSize(.small)
+        }
+    }
+
+    private func bindingRow(_ idx: Int) -> some View {
+        let item = bindings[idx]
+        let isKeyConflict: Bool = {
+            guard let kid = item.shortcut?.keyId else { return false }
+            if case .conflict = usageMap[kid] { return true }
+            return false
+        }()
+
+        return HStack(spacing: 12) {
+            Circle()
+                .fill(isKeyConflict ? Color.red : Color(red: 0.20, green: 0.80, blue: 0.40))
+                .frame(width: 7, height: 7)
+                .padding(.leading, 6)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.action)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(item.sourceLabel)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text("· \(item.method.rawValue)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    if item.confidence != .confirmed {
+                        Text("· \(item.confidence.rawValue)")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            if item.isEditable {
+                rebindPicker(for: idx)
+                    .frame(width: 128)
+            } else {
+                Button {
+                    if let kid = item.shortcut?.keyId {
+                        KeyboardAudioPlayer.shared.playClick()
+                        withAnimation(.easeOut(duration: 0.14)) { selectedKeyId = kid }
+                    }
+                } label: {
+                    StatusBadge(text: item.shortcut?.displayString ?? item.rawValue)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if let kid = item.shortcut?.keyId {
+                KeyboardAudioPlayer.shared.playClick()
+                withAnimation(.easeOut(duration: 0.14)) { selectedKeyId = kid }
+            }
+        }
+        .modifier(SubtleHoverRow())
+    }
+
+    private func rebindPicker(for idx: Int) -> some View {
+        let item = bindings[idx]
+        let isLoader: Bool = {
+            if case .loader = item.editSource { return true }
+            return false
+        }()
+        let opts = isLoader ? Self.loaderKeys : optionsIncluding(item.rawValue)
+        return Picker("", selection: Binding(
+            get: { isLoader ? item.rawValue.lowercased() : item.rawValue },
+            set: { next in
+                bindings[idx].rawValue = isLoader ? next.uppercased() : next
+                bindings[idx].shortcut = KeyNormalizer.parseShortcut(next)
+                if case .loader(let field) = item.editSource {
+                    switch field {
+                    case "modsHudKey": store.keybinds.modsHudKey = next
+                    case "sixmMenuKey": store.keybinds.sixmMenuKey = next
+                    case "sixmConsoleKey": store.keybinds.sixmConsoleKey = next
+                    default: break
+                    }
+                }
+                if let kid = bindings[idx].shortcut?.keyId {
+                    selectedKeyId = kid
+                }
+            }
+        )) {
+            ForEach(opts, id: \.self) { opt in
+                Text(isLoader ? opt.uppercased() : opt).tag(opt)
+            }
+        }
+        .labelsHidden()
+        .controlSize(.small)
+    }
+
+    // MARK: - DLL & Scan Diagnostics
+
+    private var diagnosticsContent: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Text("BINARY / FORMAT").frame(width: 230, alignment: .leading)
+                Text("METHODS ATTEMPTED").frame(maxWidth: .infinity, alignment: .leading)
+                Text("RESULT").frame(width: 210, alignment: .leading)
+            }
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.tertiary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            Divider().opacity(0.6)
+
+            if binaryReports.isEmpty {
+                EmptyStatePanel(
+                    icon: "doc.text.magnifyingglass",
+                    title: "No enabled plugin binaries to inspect",
+                    message: "Enable a .dll or .asi mod and click Rescan.",
+                    minHeight: 130
+                )
+            } else {
+                ForEach(Array(binaryReports.enumerated()), id: \.element.id) { idx, report in
+                    if idx > 0 { Divider().opacity(0.45).padding(.leading, 14) }
+                    HStack(alignment: .top, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(report.fileName).font(.subheadline.weight(.medium))
+                            Text(report.format).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                        }
+                        .frame(width: 230, alignment: .leading)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(report.methodsAttempted.joined(separator: " → "))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            if !report.inputAPIsFound.isEmpty {
+                                Text("APIs: \(report.inputAPIsFound.joined(separator: ", "))")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(report.bindingsFound > 0 ? "\(report.bindingsFound) found" : "None static")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(report.bindingsFound > 0 ? Theme.accent : .secondary)
+                            Text(report.note)
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(width: 210, alignment: .leading)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .modifier(SubtleHoverRow())
+                }
+            }
+        }
+        .background(Theme.cardFill)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.75))
+    }
+
+    // MARK: - Helpers
+
+    private func legendDot(color: Color, label: String) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(label).font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func usageBadge(for usage: KeyUsageState) -> some View {
+        switch usage {
+        case .unused:
+            Text("Unused")
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(Capsule().fill(Color.primary.opacity(0.07)))
+                .foregroundStyle(.secondary)
+        case .single:
+            Text("1 Mod")
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(Capsule().fill(Color(red: 0.16, green: 0.72, blue: 0.34).opacity(0.18)))
+                .foregroundStyle(Color(red: 0.22, green: 0.85, blue: 0.44))
+        case .conflict(let names):
+            Text("\(names.count) Mods")
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(Capsule().fill(Color.red.opacity(0.18)))
+                .foregroundStyle(.red)
         }
     }
 
@@ -328,17 +583,23 @@ struct KeybindsView: View {
 
     private func loadAll() {
         guard let mods = store.modsDir else {
-            external = []
-            binaryHints = []
+            let loaderOnly = KeybindEngine.scan(mods: URL(fileURLWithPath: "/nonexistent"), installed: [], loaderKeybinds: store.keybinds)
+            bindings = loaderOnly.bindings
+            binaryReports = []
+            filesScanned = 0
+            lastScanMs = 0
             return
         }
         let installedSnapshot = store.installedMods.map { ($0.id, $0.fileName, $0.url, $0.enabled) }
+        let loaderSnapshot = store.keybinds
         scanning = true
         Task.detached(priority: .userInitiated) {
-            let result = KeybindScanner.performDeepScan(mods: mods, installed: installedSnapshot)
+            let result = KeybindEngine.scan(mods: mods, installed: installedSnapshot, loaderKeybinds: loaderSnapshot)
             await MainActor.run {
-                self.external = result.external
-                self.binaryHints = result.hints
+                self.bindings = result.bindings
+                self.binaryReports = result.binaryReports
+                self.filesScanned = result.filesScanned
+                self.lastScanMs = result.durationMs
                 self.scanning = false
             }
         }
@@ -352,13 +613,13 @@ struct KeybindsView: View {
         var scriptChanges: [(URL, String)] = []
         var errors: [String] = []
 
-        for item in external {
-            switch item.source {
+        for item in bindings {
+            switch item.editSource {
             case .ini(let url, let key):
-                iniBatches[url, default: [:]][key.lowercased()] = item.value
+                iniBatches[url, default: [:]][key.lowercased()] = item.rawValue
             case .script(let url, _):
-                scriptChanges.append((url, item.value))
-            case .readOnly:
+                scriptChanges.append((url, item.rawValue))
+            case .loader, .readOnly:
                 break
             }
         }
@@ -422,233 +683,5 @@ struct KeybindsView: View {
         } catch {
             return error.localizedDescription
         }
-    }
-}
-
-private enum KeybindScanner {
-    static func isKeybindName(_ key: String) -> Bool {
-        let lower = key.lowercased()
-        if lower.hasSuffix("_pad") || lower.contains("pad_combo") || lower.contains("gamepad") || lower.contains("controller") { return false }
-        return lower == "key"
-            || lower.hasSuffix("_key")
-            || lower.hasSuffix("hotkey")
-            || lower.hasSuffix("_bind")
-            || lower.hasSuffix("keybind")
-            || lower.contains("toggle_key")
-            || lower.contains("menu_key")
-            || lower.contains("console_key")
-            || lower.contains("reload_key")
-            || lower.contains("open_key")
-            || lower.contains("close_key")
-            || lower.contains("shortcut")
-    }
-
-    static func prettyActionName(_ raw: String) -> String {
-        raw.replacingOccurrences(of: "_", with: " ")
-            .replacingOccurrences(of: "-", with: " ")
-            .capitalized
-    }
-
-    static func performDeepScan(
-        mods: URL,
-        installed: [(id: String, fileName: String, url: URL, enabled: Bool)]
-    ) -> (external: [ExternalKeybind], hints: [BinaryKeyHint]) {
-        let fm = FileManager.default
-        let skipDirs: Set<String> = [
-            "artwork", "locales", "override", "pricedown", "xmas", "thumbs",
-            "examples", "lib", ".disabled", ".parked-for-online", ".sixm-ui", "vise-licenses"
-        ]
-
-        var found: [ExternalKeybind] = []
-        var modsWithConfigs = Set<String>()
-
-        func walk(_ dir: URL, depth: Int) -> [URL] {
-            guard depth <= 3 else { return [] }
-            let entries = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
-            var files: [URL] = []
-            for url in entries {
-                let name = url.lastPathComponent.lowercased()
-                let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-                if isDir {
-                    if skipDirs.contains(name) || name.hasPrefix(".") { continue }
-                    files += walk(url, depth: depth + 1)
-                } else {
-                    files.append(url)
-                }
-            }
-            return files
-        }
-
-        let allFiles = walk(mods, depth: 0).sorted { $0.path < $1.path }
-
-        // 1. Scan .ini / .cfg / .toml files
-        for url in allFiles where ["ini", "cfg", "toml"].contains(url.pathExtension.lowercased()) {
-            guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
-            let parent = url.deletingLastPathComponent().lastPathComponent
-            let modName: String
-            if url.deletingLastPathComponent().path == mods.path || parent.lowercased() == "plugins" {
-                modName = url.deletingPathExtension().lastPathComponent
-            } else {
-                modName = parent
-            }
-            let relLabel = url.path.replacingOccurrences(of: mods.path + "/", with: "mods/")
-
-            for line in text.split(whereSeparator: \.isNewline) {
-                let trimmed = line.trimmingCharacters(in: .whitespaces)
-                if trimmed.isEmpty || trimmed.hasPrefix("#") || trimmed.hasPrefix(";") || trimmed.hasPrefix("[") { continue }
-                guard let eq = trimmed.firstIndex(of: "=") else { continue }
-                let key = trimmed[..<eq].trimmingCharacters(in: .whitespaces)
-                var val = trimmed[trimmed.index(after: eq)...].trimmingCharacters(in: .whitespaces)
-                if val.hasPrefix("\""), val.hasSuffix("\""), val.count >= 2 {
-                    val = String(val.dropFirst().dropLast())
-                }
-                let lowerKey = key.lowercased()
-                if lowerKey.hasPrefix("keybind.") {
-                    let parts = val.split(separator: "|").map(String.init)
-                    if parts.count >= 6 {
-                        modsWithConfigs.insert(modName.lowercased())
-                        found.append(ExternalKeybind(
-                            id: "\(url.path)::\(lowerKey)",
-                            modName: modName,
-                            action: "\(parts[4]) → \(parts[5])",
-                            sourceLabel: relLabel,
-                            source: .readOnly,
-                            value: parts[0]
-                        ))
-                    }
-                    continue
-                }
-                guard isKeybindName(key), !val.isEmpty, val.count <= 24 else { continue }
-                if ["0", "1", "true", "false"].contains(val.lowercased()) { continue }
-                modsWithConfigs.insert(modName.lowercased())
-                found.append(ExternalKeybind(
-                    id: "\(url.path)::\(lowerKey)",
-                    modName: modName,
-                    action: prettyActionName(key),
-                    sourceLabel: relLabel,
-                    source: .ini(url: url, key: key),
-                    value: val
-                ))
-            }
-        }
-
-        // 2. Scan .json files for hotkey/keybind fields (read-only)
-        for url in allFiles where url.pathExtension.lowercased() == "json" {
-            guard let data = try? Data(contentsOf: url), data.count < 512 * 1024,
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
-            let modName = url.deletingPathExtension().lastPathComponent
-            let relLabel = url.path.replacingOccurrences(of: mods.path + "/", with: "mods/")
-            for (k, v) in obj where isKeybindName(k) {
-                if let str = v as? String, !str.isEmpty, str.count <= 24 {
-                    modsWithConfigs.insert(modName.lowercased())
-                    found.append(ExternalKeybind(
-                        id: "\(url.path)::\(k.lowercased())",
-                        modName: modName,
-                        action: prettyActionName(k),
-                        sourceLabel: relLabel,
-                        source: .readOnly,
-                        value: str
-                    ))
-                }
-            }
-        }
-
-        // 3. Scan .lua / .luau scripts inside mods/scripts/ for `key = "..."`
-        for url in allFiles where ["lua", "luau"].contains(url.pathExtension.lowercased()) && url.path.contains("/scripts/") {
-            guard let text = try? String(contentsOf: url, encoding: .utf8),
-                  let range = text.range(of: #"\bkey\s*=\s*"([A-Za-z0-9_]+)"#, options: .regularExpression) else { continue }
-            let match = String(text[range])
-            guard let val = match.split(separator: "\"").dropFirst().first.map(String.init) else { continue }
-            let modName = url.deletingPathExtension().lastPathComponent
-            let relLabel = url.path.replacingOccurrences(of: mods.path + "/", with: "mods/")
-            modsWithConfigs.insert(modName.lowercased())
-            found.append(ExternalKeybind(
-                id: "\(url.path)::script_key",
-                modName: "\(modName) (Script)",
-                action: "Open / Toggle Key",
-                sourceLabel: relLabel,
-                source: .script(url: url, originalKey: val),
-                value: val
-            ))
-        }
-
-        // 4. Fast raw-byte binary scan (up to 8 MB) for enabled plugins without config keybinds
-        var hints: [BinaryKeyHint] = []
-        let skipNames: Set<String> = [
-            "vise_core.dll", "xinput1_4.dll", "sixm.dll", "sixm_host.dll",
-            "vicelua.asi", "vise-luau.asi", "vise-vfs.asi", "vise-textures.asi",
-            "vise-mnk.asi", "vise-menu.asi"
-        ]
-        for mod in installed where mod.enabled {
-            let lower = mod.fileName.lowercased()
-            let base = mod.url.deletingPathExtension().lastPathComponent.lowercased()
-            if skipNames.contains(lower) || modsWithConfigs.contains(base) { continue }
-            let detected = scanBinaryKeyHintsFast(mod.url)
-            if !detected.isEmpty {
-                hints.append(BinaryKeyHint(id: mod.id, modName: mod.fileName, hints: detected.joined(separator: " · ")))
-            }
-        }
-        hints.sort { $0.modName.localizedCaseInsensitiveCompare($1.modName) == .orderedAscending }
-        return (found, hints)
-    }
-
-    private static let keyTokens: Set<String> = [
-        "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
-        "VK_F1", "VK_F2", "VK_F3", "VK_F4", "VK_F5", "VK_F6", "VK_F7", "VK_F8", "VK_F9", "VK_F10", "VK_F11", "VK_F12",
-        "ImGuiKey_F1", "ImGuiKey_F2", "ImGuiKey_F3", "ImGuiKey_F4", "ImGuiKey_F5", "ImGuiKey_F6",
-        "ImGuiKey_F7", "ImGuiKey_F8", "ImGuiKey_F9", "ImGuiKey_F10", "ImGuiKey_F11", "ImGuiKey_F12",
-        "Insert", "Delete", "PageUp", "PageDown", "Home", "End", "ScrollLock"
-    ]
-
-    @inline(__always)
-    private static func isWordByte(_ b: UInt8) -> Bool {
-        (b >= 0x30 && b <= 0x39) // 0-9
-            || (b >= 0x41 && b <= 0x5A) // A-Z
-            || (b >= 0x61 && b <= 0x7A) // a-z
-            || b == 0x5F // _
-    }
-
-    private static func scanBinaryKeyHintsFast(_ url: URL) -> [String] {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: 8 * 1024 * 1024), !data.isEmpty else { return [] }
-
-        var found: [String] = []
-        var seen = Set<String>()
-
-        data.withUnsafeBytes { raw in
-            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-            let count = raw.count
-            var i = 0
-            while i < count && found.count < 8 {
-                if !isWordByte(ptr[i]) {
-                    i += 1
-                    continue
-                }
-                let start = i
-                while i < count && isWordByte(ptr[i]) {
-                    i += 1
-                }
-                let len = i - start
-                guard len >= 2 && len <= 12 else { continue }
-                let first = ptr[start]
-                // Quick reject before building String: F, V, I, D, P, H, E, S
-                guard first == 0x46 || first == 0x56 || first == 0x49 || first == 0x44
-                    || first == 0x50 || first == 0x48 || first == 0x45 || first == 0x53 else {
-                    continue
-                }
-                let slice = UnsafeBufferPointer(start: ptr + start, count: len)
-                let token = String(decoding: slice, as: UTF8.self)
-                if keyTokens.contains(token) {
-                    let clean = token
-                        .replacingOccurrences(of: "ImGuiKey_", with: "")
-                        .replacingOccurrences(of: "VK_", with: "")
-                    if seen.insert(clean).inserted {
-                        found.append(clean)
-                    }
-                }
-            }
-        }
-        return found
     }
 }

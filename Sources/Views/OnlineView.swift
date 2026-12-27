@@ -132,6 +132,10 @@ private enum OnlineSort: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+private final class LockedFlag: @unchecked Sendable {
+    var value = false
+}
+
 private enum ServerPinger {
     /// Measures TCP connect latency in milliseconds, returning nil on timeout or failure.
     static func measure(host: String, port: UInt16, timeoutSeconds: Double = 1.4) async -> Int? {
@@ -140,13 +144,13 @@ private enum ServerPinger {
             let queue = DispatchQueue(label: "leonida.ping.\(UUID().uuidString)")
             let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
             let start = CFAbsoluteTimeGetCurrent()
-            var finished = false
             let lock = NSLock()
+            let finished = LockedFlag()
 
-            func complete(_ value: Int?) {
+            let complete: @Sendable (Int?) -> Void = { value in
                 lock.lock()
-                if finished { lock.unlock(); return }
-                finished = true
+                if finished.value { lock.unlock(); return }
+                finished.value = true
                 lock.unlock()
                 conn.cancel()
                 continuation.resume(returning: value)

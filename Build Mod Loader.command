@@ -14,6 +14,7 @@ swiftc -target arm64-apple-macosx15.0 -O \
     "$src/Core/QoL.swift" \
     "$src/Core/Updater.swift" \
     "$src/Core/BundledDependencies.swift" \
+    "$src/Core/WebViewBridge.swift" \
     "$src/Core/Comfort.swift" \
     "$src/Core/Theme.swift" \
     "$src/SixM/SixMUIMonitor.swift" \
@@ -21,6 +22,9 @@ swiftc -target arm64-apple-macosx15.0 -O \
     "$src/SixM/FasterMPOverlay.swift" \
     "$src/Views/SetupWizardView.swift" \
     "$src/Views/SupportedModsView.swift" \
+    "$src/Core/KeybindEngine.swift" \
+    "$src/Core/KeyboardAudio.swift" \
+    "$src/Views/Keyboard3DView.swift" \
     "$src/Views/KeybindsView.swift" \
     "$src/Views/PerformanceView.swift" \
     "$src/Views/LiveLogsView.swift" \
@@ -50,6 +54,11 @@ cp -R Resources/duo "$bundle/Resources/"
 cp -R Resources/winmac-nui-patch "$bundle/Resources/"
 rm -rf "$bundle/Resources/winmac-perf-patch"
 cp -R Resources/winmac-perf-patch "$bundle/Resources/"
+cp -R Resources/rgvi-phone "$bundle/Resources/"
+rm -rf "$bundle/Resources/keyboard"
+mkdir -p "$bundle/Resources/keyboard/audio"
+cp Resources/keyboard/mac_keyboard_100.usdz "$bundle/Resources/keyboard/"
+cp Resources/keyboard/audio/*.wav "$bundle/Resources/keyboard/audio/"
 find "$bundle/Resources" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
 cp Resources/vise-previous.json "$bundle/Resources/"
 mv -f "$work/lua" "$bundle/Resources/rpc/lua"
