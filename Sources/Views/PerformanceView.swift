@@ -112,6 +112,15 @@ struct PerformanceView: View {
     @AppStorage("perfOptIn_clamp_barrier") private var patchClampBarrier = false
     @AppStorage("perfOptIn_reuse_mfx_prewarm") private var patchReuseMfxPrewarm = false
 
+    // Additional Vice City / high-density RAM patches (also disabled by default)
+    @AppStorage("perfOptIn_split_buf_heaps") private var patchSplitBufHeaps = false
+    @AppStorage("perfOptIn_ir_cache_cap") private var patchIrCacheCap = false
+    @AppStorage("perfOptIn_pressure_pool_trim") private var patchPressurePoolTrim = false
+    @AppStorage("perfOptIn_pressure_evict") private var patchPressureEvict = false
+    @AppStorage("perfOptIn_shadow_pressure_sweep") private var patchShadowPressureSweep = false
+    @AppStorage("perfOptIn_rt_pressure_evict") private var patchRtPressureEvict = false
+    @AppStorage("perfOptIn_pager_pressure_reap") private var patchPagerPressureReap = false
+
     // Tab 2 — Graphics & Performance Settings
     @AppStorage("perfOutputSize") private var outputSize = "default"
     @AppStorage("perfRenderMode") private var renderMode = "default"
@@ -139,6 +148,8 @@ struct PerformanceView: View {
     @AppStorage("perfAudioCushion") private var audioCushion = "default"
     @AppStorage("perfPrewarm") private var prewarm = "auto"
     @AppStorage("perfNoHangWatchdog") private var noHangWatchdog = false
+    @AppStorage("perfFixSkinRgb") private var fixSkinRgb = false
+    @AppStorage("perfFixBlackFlicker") private var fixBlackFlicker = false
 
     private static let chipName: String = {
         var size = 0
@@ -195,6 +206,69 @@ struct PerformanceView: View {
                     compatibility: "Requires Disk Shader Spill enabled",
                     impact: .expected("Faster warm startup"),
                     requiresSpill: true
+                ),
+                PatchDescriptor(
+                    id: "split_buf_heaps",
+                    defaultsKey: "perfOptIn_split_buf_heaps",
+                    envKey: "WINMAC_SPLIT_BUF_HEAPS",
+                    title: "Separate Staging Buffer Heaps",
+                    summary: "Places transient staging and arena buffers in dedicated 32 MiB heaps so long-lived small buffers never pin burst streaming memory.",
+                    compatibility: "Native Metal · Requires bridge rebuild",
+                    impact: .expected("~64–192+ MB less RAM")
+                ),
+                PatchDescriptor(
+                    id: "ir_cache_cap",
+                    defaultsKey: "perfOptIn_ir_cache_cap",
+                    envKey: "WINMAC_IR_CACHE_CAP",
+                    title: "Bounded Shader IR Cache",
+                    summary: "Caps the in-memory Metal shader IR cache at 128 LRU entries and reloads rare misses from the on-disk cache.",
+                    compatibility: "Native Metal · Requires bridge rebuild",
+                    impact: .expected("~150–400 MB less RAM")
+                ),
+                PatchDescriptor(
+                    id: "pressure_pool_trim",
+                    defaultsKey: "perfOptIn_pressure_pool_trim",
+                    envKey: "WINMAC_PRESSURE_POOL_TRIM",
+                    title: "Faster Staging Pool Drain",
+                    summary: "Trims idle upload, read-back, and rect-arena pools sooner under governor pressure to reclaim burst streaming memory.",
+                    compatibility: "Native Metal · Governor on",
+                    impact: .expected("~150–240 MB peak savings")
+                ),
+                PatchDescriptor(
+                    id: "pressure_evict",
+                    defaultsKey: "perfOptIn_pressure_evict",
+                    envKey: "WINMAC_PRESSURE_EVICT",
+                    title: "Pressure-Scaled Cold Eviction",
+                    summary: "Raises per-pass eviction limits for unreferenced cold textures and unexposed wraps when memory is heavily over target.",
+                    compatibility: "Native Metal · Governor on",
+                    impact: .expected("~100–350 MB peak smoothing")
+                ),
+                PatchDescriptor(
+                    id: "shadow_pressure_sweep",
+                    defaultsKey: "perfOptIn_shadow_pressure_sweep",
+                    envKey: "WINMAC_SHADOW_PRESSURE_SWEEP",
+                    title: "Shrink Idle Typed View Maps",
+                    summary: "Releases unshown shadow typed views sooner under pressure and shrinks oversized view lookup tables after eviction.",
+                    compatibility: "Native Metal",
+                    impact: .expected("~20–100 MB less RAM")
+                ),
+                PatchDescriptor(
+                    id: "rt_pressure_evict",
+                    defaultsKey: "perfOptIn_rt_pressure_evict",
+                    envKey: "WINMAC_RT_PRESSURE_EVICT",
+                    title: "Faster Dead Target Release",
+                    summary: "Releases confirmed reset-orphan render targets sooner when memory is over target. Leave off if you see post-cutscene flicker.",
+                    compatibility: "Native Metal · Requires target eviction",
+                    impact: .expected("~50–300 MB after resets")
+                ),
+                PatchDescriptor(
+                    id: "pager_pressure_reap",
+                    defaultsKey: "perfOptIn_pager_pressure_reap",
+                    envKey: "WINMAC_PAGER_PRESSURE_REAP",
+                    title: "Faster Empty Arena Step Reap",
+                    summary: "Returns empty 32 MiB pager steps to macOS after 750 ms instead of 2 s while under governor pressure.",
+                    compatibility: "Native Metal · Pager arena on",
+                    impact: .expected("~64–192 MB transient savings")
                 ),
             ]
         ),
@@ -314,6 +388,13 @@ struct PerformanceView: View {
         case "fault_priority": return $patchFaultPriority
         case "clamp_barrier": return $patchClampBarrier
         case "reuse_mfx_prewarm": return $patchReuseMfxPrewarm
+        case "split_buf_heaps": return $patchSplitBufHeaps
+        case "ir_cache_cap": return $patchIrCacheCap
+        case "pressure_pool_trim": return $patchPressurePoolTrim
+        case "pressure_evict": return $patchPressureEvict
+        case "shadow_pressure_sweep": return $patchShadowPressureSweep
+        case "rt_pressure_evict": return $patchRtPressureEvict
+        case "pager_pressure_reap": return $patchPagerPressureReap
         default: return .constant(false)
         }
     }
@@ -627,6 +708,13 @@ struct PerformanceView: View {
                         patchFaultPriority = false
                         patchClampBarrier = false
                         patchReuseMfxPrewarm = false
+                        patchSplitBufHeaps = false
+                        patchIrCacheCap = false
+                        patchPressurePoolTrim = false
+                        patchPressureEvict = false
+                        patchShadowPressureSweep = false
+                        patchRtPressureEvict = false
+                        patchPagerPressureReap = false
                     }
                     showStatus("All experimental patches disabled. Runtime switches will remain off on launch.", warning: false)
                 }
@@ -868,6 +956,18 @@ struct PerformanceView: View {
                         subtitle: "Prevents the game from closing itself during long shader compiles or stalls.",
                         isOn: $noHangWatchdog
                     )
+                    Divider().opacity(0.6)
+                    toggleRow(
+                        title: "Fix Random RGB Skin / Makeup Pixels",
+                        subtitle: "Disables relaxed fast-math shader flags and clamps non-finite upscaler pixels to fix corrupted face and NPC skin colors.",
+                        isOn: $fixSkinRgb
+                    )
+                    Divider().opacity(0.6)
+                    toggleRow(
+                        title: "Fix Random Black Flickers",
+                        subtitle: "Stops aggressive post-scene render-target eviction and enables cull waiting to prevent black flashes and blinking scenery.",
+                        isOn: $fixBlackFlicker
+                    )
                 }
             }
 
@@ -916,6 +1016,8 @@ struct PerformanceView: View {
                         audioCushion = "default"
                         prewarm = "auto"
                         noHangWatchdog = false
+                        fixSkinRgb = false
+                        fixBlackFlicker = false
                     }
                     showStatus("Graphics & performance settings reset to defaults.", warning: false)
                 }

@@ -1,32 +1,19 @@
-# Leonida Mod Loader v2.3
+# Leonida Mod Loader v2.4
 
-A major release introducing the **Performance** tab, an automatic self-contained **WinMac Patcher**, **Online Server Rules & Mod Isolation**, a fix for the Setup NUI/Python patcher, and a full **application-wide UI redesign**.
+A focused update adding 7 new opt-in RAM pressure & staging-heap switches for dense areas alongside two visual compatibility toggles for skin/makeup pixel corruption and post-cutscene black flickers.
 
 ## Highlights
 
-### Performance Tab & Automatic WinMac Patcher
-- **Two-tab Performance section**: **Patches** (default, gated behind a one-time `"Apply Patches?"` consent screen) and **Graphics & Performance Settings** (resolution, upscaling, memory preset, disk shader spill, crowd/traffic/draw-distance sliders, post-processing, audio cushion, and stability options).
-- **11 audited experimental performance patches** — **all disabled by default** until you explicitly enable each toggle and click the persistent **Apply Patches** button.
-- **Self-contained WinMac patcher** (`Resources/winmac-perf-patch/apply-perf-patches.py`): checks anchors before writing, writes atomically with rollback on failure, skips already-installed patches, and tracks state in `.leonida-perf-patches.json` so WinMac updates are detected cleanly.
-- Distinct **Measured** vs **Expected** impact labels on every patch.
+### New Opt-In Memory Patches (Performance → Patches)
+All new patches start **disabled by default** and are intended for use with a rebuilt WinMac binary/bridge (pending upstream WinMac PR):
+- **Separate Staging Buffer Heaps** (`WINMAC_SPLIT_BUF_HEAPS=1`): isolates transient staging and arena buffers in dedicated 32 MiB heaps so lone long-lived small buffers cannot pin burst slabs.
+- **Bounded Shader IR Cache** (`WINMAC_IR_CACHE_CAP=1`): caps the in-memory Metal shader IR cache at 128 LRU entries and reloads rare misses from the on-disk `.ir` cache.
+- **Faster Staging Pool Drain** (`WINMAC_PRESSURE_POOL_TRIM=1`): trims idle upload, read-back, and rect-arena pools sooner under governor pressure.
+- **Shrink Idle Typed View Maps** (`WINMAC_SHADOW_PRESSURE_SWEEP=1`): releases unshown shadow typed views sooner under pressure and shrinks oversized view lookup tables after eviction.
+- **Pressure-Scaled Cold Eviction** (`WINMAC_PRESSURE_EVICT=1`): raises per-pass eviction limits for unused cold textures and unexposed wraps when memory is heavily over target.
+- **Faster Dead Target Release** (`WINMAC_RT_PRESSURE_EVICT=1`): releases confirmed reset-orphan render targets sooner under pressure.
+- **Faster Empty Arena Step Reap** (`WINMAC_PAGER_PRESSURE_REAP=1`): returns empty 32 MiB pager steps after 750 ms instead of 2 s while over target.
 
-### Setup Patcher Fix
-- Fixed `apply-nui-patch.py` anchor compatibility for **WinMac v0.1.18+** (supporting both slot 31 `memory_writable` checkouts and older checkouts), added explicit `mod_filter` and `no_f7_fp` handling, dynamic Homebrew/rustup toolchain discovery, and clearer error reporting.
-
-### Online Mode & Safety
-- **Online Server Rules** now appear only on your **first open of the Online tab** (never on Join/Select/Direct Connect), with clear, mandatory rules and a Settings option to revisit.
-- **Manifest-tracked Online Mod Isolation**: incompatible `.dll`/`.asi` plugins, `mods/plugins/`, active scripts, and `mods/override/` entries are isolated into `mods/.parked-for-online/` with a JSON manifest before joining Online Mode, verified before launch, and restored safely only after the game process has exited.
-
-### Application-Wide UI Redesign
-- Structurally redesigned all 10 active tabs with clean, native macOS layouts:
-  - **Installed Mods**: clickable summary strip, plugin table, persistent right-hand Inspector panel, and compact dropzone.
-  - **Online**: structured server table with latency dots and player fill bars, plus a dedicated right-hand Filter Rail.
-  - **Supported Mods**: master–detail catalog with structured metadata boxes.
-  - **Jason & Lucia**: duo lockup with segmented 4-tier relationship track and single-line 5-tier morality selectors.
-  - **Keybinds**: scoped tabs (`All / Loader & Online / Mod Configs / Binary Hints`) and dense binding tables.
-  - **Live Logs**: console viewport with line numbers, severity gutters, clickable error/warning filter pill, and footer bar.
-  - **Scripts**: separated active/disabled sections with extension badges and Runtime Status panel.
-  - **Discord RPC**: pinned live preview + quick presets beside tabbed toggle grids.
-  - **Save Files**: side-by-side Save Editor workspace, adaptive Save Presets grid, and structured Backups archive table.
-  - **Settings**: tabbed preferences (`Appearance / Behavior / Tools & Logs / About`) with visual Theme Gallery, sidebar side wireframes, and 2×2 Diagnostics grid.
-- Fixed opaque `Form`/`List` backgrounds under Liquid Glass in `RPC` and `Scripts`.
+### Visual Compatibility Toggles (Performance → Graphics & Performance Settings)
+- **Fix Random RGB Skin / Makeup Pixels**: disables relaxed fast-math shader flags (`WINMAC_DXIL_FAST_MATH=0`, `WINMAC_FAST_LEGACY_MUL=0`, `WINMAC_FAST_MATH=0`) and enables `WINMAC_METALFX_TEMPORAL_CLAMP=1`.
+- **Fix Random Black Flickers**: disables aggressive post-scene render-target eviction (`WINMAC_METAL_TARGET_EVICT_ANY=0`) and enables `WINMAC_WAIT_FOR_CULL=1`.

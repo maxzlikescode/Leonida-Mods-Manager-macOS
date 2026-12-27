@@ -758,6 +758,13 @@ final class ModStore: ObservableObject {
         env["WINMAC_FAULT_PRIORITY"] = patchBool("perfOptIn_fault_priority", defaultValue: false) ? "1" : "0"
         env["WINMAC_MTL4_CLAMP_BARRIER"] = patchBool("perfOptIn_clamp_barrier", defaultValue: false) ? "1" : "0"
         env["WINMAC_REUSE_MFX_PREWARM"] = patchBool("perfOptIn_reuse_mfx_prewarm", defaultValue: false) ? "1" : "0"
+        env["WINMAC_SPLIT_BUF_HEAPS"] = patchBool("perfOptIn_split_buf_heaps", defaultValue: false) ? "1" : "0"
+        env["WINMAC_IR_CACHE_CAP"] = patchBool("perfOptIn_ir_cache_cap", defaultValue: false) ? "1" : "0"
+        env["WINMAC_PRESSURE_POOL_TRIM"] = patchBool("perfOptIn_pressure_pool_trim", defaultValue: false) ? "1" : "0"
+        env["WINMAC_PRESSURE_EVICT"] = patchBool("perfOptIn_pressure_evict", defaultValue: false) ? "1" : "0"
+        env["WINMAC_SHADOW_PRESSURE_SWEEP"] = patchBool("perfOptIn_shadow_pressure_sweep", defaultValue: false) ? "1" : "0"
+        env["WINMAC_RT_PRESSURE_EVICT"] = patchBool("perfOptIn_rt_pressure_evict", defaultValue: false) ? "1" : "0"
+        env["WINMAC_PAGER_PRESSURE_REAP"] = patchBool("perfOptIn_pager_pressure_reap", defaultValue: false) ? "1" : "0"
 
         // Performance tab — Tab 2: Graphics & Performance Settings.
         func applyChoice(_ defaultsKey: String, _ envKey: String) {
@@ -806,6 +813,17 @@ final class ModStore: ObservableObject {
             env["WINMAC_NO_HANG_WATCHDOG"] = "1"
         } else if ud.object(forKey: "perfNoHangWatchdog") != nil {
             env["WINMAC_NO_HANG_WATCHDOG"] = "0"
+        }
+        // Visual compatibility fixes (off by default).
+        if patchBool("perfFixSkinRgb", defaultValue: false) {
+            env["WINMAC_DXIL_FAST_MATH"] = "0"
+            env["WINMAC_FAST_LEGACY_MUL"] = "0"
+            env["WINMAC_FAST_MATH"] = "0"
+            env["WINMAC_METALFX_TEMPORAL_CLAMP"] = "1"
+        }
+        if patchBool("perfFixBlackFlicker", defaultValue: false) {
+            env["WINMAC_METAL_TARGET_EVICT_ANY"] = "0"
+            env["WINMAC_WAIT_FOR_CULL"] = "1"
         }
 
         // Ensure the Online overlay only stays active for multiplayer sessions.
