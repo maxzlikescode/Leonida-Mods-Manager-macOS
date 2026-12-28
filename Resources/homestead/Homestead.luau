@@ -182,23 +182,9 @@ end
 
 load_owned()
 
--- Register a native Pause Menu row (under Settings) when VISE game_ui is ready.
-local pause_row_id: number? = nil
-local pause_row_tried = false
-local function try_register_pause_row()
-    if pause_row_tried then return end
-    local ok, GameUI = pcall(require, "game_ui")
-    if not ok or type(GameUI) ~= "table" or type(GameUI.pause) ~= "table" or type(GameUI.pause.row) ~= "function" then
-        pause_row_tried = true
-        return
-    end
-    local ok2, id = pcall(GameUI.pause.row, { text = "Homestead (F12)" })
-    if ok2 and type(id) == "number" then
-        pause_row_id = id
-        pause_row_tried = true
-        vise.log("Homestead: added pause menu row (id=" .. tostring(id) .. ").")
-    end
-end
+-- Note: VISE native GameUI.pause.row() only opens a static alert page with no selection
+-- callback, so we do NOT register a dummy pause row that shows a blank white alert screen.
+-- Open Homestead in free roam with F12 (fn+F12 on Mac) or LB + D-Pad Down.
 
 -- Create map blips once the game world is ready.
 local blips_initialized = false
@@ -210,14 +196,13 @@ UI.open_with(main_menu, {
     pad = { "LB", "DPAD_DOWN" },
 })
 
-vise.log("Homestead in-game loaded! Pause menu row + F12 (or LB + D-Pad Down) ready.")
+vise.log("Homestead in-game loaded! Press F12 (or LB + D-Pad Down) in free roam to open.")
 
 vise.on_tick(function(dt: number)
     if not blips_initialized and vise.native and vise.native.available and vise.native.available() then
         init_ticks += 1
         if init_ticks >= 120 then
             blips_initialized = true
-            pcall(try_register_pause_row)
             pcall(sync_all_blips)
         end
     end
@@ -226,13 +211,6 @@ end)
 
 if type(vise.on_unload) == "function" then
     pcall(vise.on_unload, function()
-        if pause_row_id then
-            local ok, GameUI = pcall(require, "game_ui")
-            if ok and type(GameUI) == "table" and GameUI.pause and GameUI.pause.remove then
-                pcall(GameUI.pause.remove, pause_row_id)
-            end
-            pause_row_id = nil
-        end
         for _, blip in blips do
             if blip and blip ~= 0 then
                 call_native("HUD::REMOVE_BLIP", blip)
