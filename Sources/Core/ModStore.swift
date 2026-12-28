@@ -944,6 +944,12 @@ final class ModStore: ObservableObject {
             env["WINMAC_DXIL_FAST_MATH"] = "0"
             env["WINMAC_FAST_LEGACY_MUL"] = "0"
             env["WINMAC_FAST_MATH"] = "0"
+            env["WINMAC_NATIVE_F16"] = "0"
+            env["WINMAC_F16_HOST"] = "0"
+            env["WINMAC_F16_LEAN"] = "0"
+            env["WINMAC_FAST_FLUSH"] = "0"
+            env["WINMAC_FAST_MINMAX"] = "0"
+            env["WINMAC_METAL_TEX_MIP_DROP"] = "0"
             env["WINMAC_METALFX_TEMPORAL_CLAMP"] = "1"
         }
         if patchBool("perfFixBlackFlicker", defaultValue: false) {

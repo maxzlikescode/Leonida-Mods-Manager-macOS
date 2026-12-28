@@ -200,10 +200,14 @@ def patch_bridge_and_nui(root: Path, here: Path, features: set[str], dry_run: bo
     ):
         changed.append("tools/macos/metal-bridge.sh (include mod bridge)")
 
-    # Support BOTH WinMac v0.1.18+ (has memory_writable at slot 31) and older checkouts.
+    # Support WinMac ABI 43 (release_batch at 32), v0.1.18+ (memory_writable at 31), and older checkouts.
     if replace_any_once(
         mb,
         [
+            (
+                "    host_memory,\n    hdr_display,\n    memory_writable,\n    release_batch,\n};",
+                "    host_memory,\n    hdr_display,\n    memory_writable,\n    release_batch,\n    mod_overlay_call,\n    mod_nui_call,\n};",
+            ),
             (
                 "    host_memory,\n    hdr_display,\n    memory_writable,\n};",
                 "    host_memory,\n    hdr_display,\n    memory_writable,\n    mod_overlay_call,\n    mod_nui_call,\n};",
@@ -289,6 +293,10 @@ def patch_bridge_and_nui(root: Path, here: Path, features: set[str], dry_run: bo
     if replace_any_once(
         bridge_rs,
         [
+            (
+                "    HostMemory = 29,\n    HdrDisplay = 30,\n    MemoryWritable = 31,\n    ReleaseBatch = 32,\n}",
+                "    HostMemory = 29,\n    HdrDisplay = 30,\n    MemoryWritable = 31,\n    ReleaseBatch = 32,\n    ModOverlay = 33,\n    ModNui = 34,\n}\n\n" + shared_consts,
+            ),
             (
                 "    HostMemory = 29,\n    HdrDisplay = 30,\n    MemoryWritable = 31,\n}",
                 "    HostMemory = 29,\n    HdrDisplay = 30,\n    MemoryWritable = 31,\n    ModOverlay = 32,\n    ModNui = 33,\n}\n\n" + shared_consts,
