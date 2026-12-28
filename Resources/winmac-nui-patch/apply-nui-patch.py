@@ -222,6 +222,36 @@ def patch_bridge_and_nui(root: Path, here: Path, features: set[str], dry_run: bo
     ):
         changed.append("tools/macos/metal-bridge.sh (unix call table)")
 
+    if replace_any_once(
+        mb,
+        [(
+            "#define CT(i, fn) static NTSTATUS fn##_ct(void *p) { int lg = call_log_on(); if (!ct_on() && !lg && !(i == 5 && pace_on())) return fn(p); u64 t = now_ns(); NTSTATUS r = fn(p); \\\n"
+            "    u64 d = now_ns() - t; if (ct_on()) ct_note(i, d); if (i == 5 && pace_on()) pace_note(&pace_release, d); \\\n"
+            "    if (lg && i != 8 && d >= 5000000ull) fprintf(stderr, \"winmac_metal: call %d %.2f %.2f %u\\n\", i, d / 1e6, tl_now() * 1e3, pthread_mach_thread_np(pthread_self())); \\\n"
+            "    return r; }",
+            "#define CT(i, fn) static NTSTATUS fn##_ct(void *p) { \\\n"
+            "    sigset_t _old_sig = 0, _blk_sig; int _masked = 0; \\\n"
+            "    if ((i) == 6 || (i) == 12 || (i) == 9 || (i) == 16 || (i) == 7 || (i) == 2 || (i) == 3 || (i) == 4 || (i) == 5) { \\\n"
+            "        sigemptyset(&_blk_sig); sigaddset(&_blk_sig, SIGUSR1); \\\n"
+            "        _masked = (pthread_sigmask(SIG_BLOCK, &_blk_sig, &_old_sig) == 0); \\\n"
+            "    } \\\n"
+            "    int lg = call_log_on(); \\\n"
+            "    if (!ct_on() && !lg && !(i == 5 && pace_on())) { \\\n"
+            "        NTSTATUS _r = fn(p); \\\n"
+            "        if (_masked) pthread_sigmask(SIG_SETMASK, &_old_sig, NULL); \\\n"
+            "        return _r; \\\n"
+            "    } \\\n"
+            "    u64 t = now_ns(); NTSTATUS r = fn(p); \\\n"
+            "    if (_masked) pthread_sigmask(SIG_SETMASK, &_old_sig, NULL); \\\n"
+            "    u64 d = now_ns() - t; if (ct_on()) ct_note(i, d); if (i == 5 && pace_on()) pace_note(&pace_release, d); \\\n"
+            "    if (lg && i != 8 && d >= 5000000ull) fprintf(stderr, \"winmac_metal: call %d %.2f %.2f %u\\n\", i, d / 1e6, tl_now() * 1e3, pthread_mach_thread_np(pthread_self())); \\\n"
+            "    return r; }",
+        )],
+        "sigaddset(&_blk_sig, SIGUSR1)",
+        dry_run=dry_run,
+    ):
+        changed.append("tools/macos/metal-bridge.sh (SIGUSR1 malloc deadlock guard)")
+
     # Add -framework WebKit on every AppKit link line (both x86_64 .so and arm64 .dylib).
     mb_raw = mb.read_text(encoding="utf-8")
     mb_lines = mb_raw.splitlines(keepends=True)
