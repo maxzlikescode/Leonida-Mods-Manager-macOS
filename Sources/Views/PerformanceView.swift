@@ -130,7 +130,7 @@ struct PerformanceView: View {
     @AppStorage("perfFrameGen") private var frameGen = "default"
     @AppStorage("perfFrameGenProject") private var frameGenProject = "default"
 
-    @AppStorage("perf16gbPreset") private var preset16gb = true
+    @AppStorage("perf16gbPreset") private var preset16gb = false
     @AppStorage("perfSpillShaders") private var spillShaders = false
     @AppStorage("perfMetalGovernor") private var metalGovernor = "default"
     @AppStorage("perfTexMipDrop") private var texMipDrop = "default"
@@ -147,7 +147,8 @@ struct PerformanceView: View {
 
     @AppStorage("perfAudioCushion") private var audioCushion = "default"
     @AppStorage("perfPrewarm") private var prewarm = "auto"
-    @AppStorage("perfWineRuntime") private var wineRuntime = "default"
+    @AppStorage("perfWineRuntime") private var wineRuntime = "rosetta"
+    @AppStorage("launchWithDiagnostics") private var launchWithDiagnostics = false
     @AppStorage("perfNoHangWatchdog") private var noHangWatchdog = false
     @AppStorage("perfFixSkinRgb") private var fixSkinRgb = false
     @AppStorage("perfFixBlackFlicker") private var fixBlackFlicker = false
@@ -945,11 +946,17 @@ struct PerformanceView: View {
                         subtitle: arm64RuntimeNote,
                         selection: $wineRuntime,
                         choices: [
-                            ("default", "Use WinMac Setting"),
-                            ("rosetta", "Rosetta 2 (Default)"),
-                            ("arm64-crossarch", "Native ARM64 · CrossArch"),
-                            ("arm64-fex", "Native ARM64 · FEX"),
+                            ("rosetta", "Rosetta 2 (Recommended for Mods)"),
+                            ("default", "Inherit WinMac.app (Rosetta for Mods)"),
+                            ("arm64-crossarch", "Experimental ARM64 · CrossArch"),
+                            ("arm64-fex", "Experimental ARM64 · FEX"),
                         ]
+                    )
+                    Divider().opacity(0.6)
+                    toggleRow(
+                        title: "Launch with Diagnostics",
+                        subtitle: "Adds WINEDEBUG=+loaddll to trace DLL loading. Increases startup overhead and log size.",
+                        isOn: $launchWithDiagnostics
                     )
                     Divider().opacity(0.6)
                     pickerRow(

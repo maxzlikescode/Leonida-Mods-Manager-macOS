@@ -240,10 +240,6 @@ final class ModStore: ObservableObject {
             for sub in ["scripts/lib", "scripts/.data", "plugins", "override", ".sixm-ui"] {
                 try fm.createDirectory(at: dir.appendingPathComponent(sub, isDirectory: true), withIntermediateDirectories: true)
             }
-            let order = loadOrderURL(in: dir)
-            if !fm.fileExists(atPath: order.path) {
-                try "# Managed by Leonida Mod Loader\n".write(to: order, atomically: true, encoding: .utf8)
-            }
             return true
         } catch {
             statusMessage = "Could not create the mods folder: \(error.localizedDescription)"
@@ -359,7 +355,7 @@ final class ModStore: ObservableObject {
                     fileName: name,
                     url: url,
                     size: size,
-                    enabled: !isRenamedDisabled && !disabled.contains(id) && !disabled.contains(lower),
+                    enabled: !isRenamedDisabled,
                     tag: tag
                 ))
             }
@@ -543,7 +539,6 @@ final class ModStore: ObservableObject {
             disabled.remove(mod.id)
         }
         applyDisabledExtension(in: dir, disabled: disabled)
-        writeDisabledSet(disabled, in: dir)
         refresh()
         statusMessage = "\(mod.fileName) \(mod.enabled ? "disabled" : "enabled")."
     }
@@ -598,7 +593,6 @@ final class ModStore: ObservableObject {
         disabled.remove("vicehook.dll")
         disabled.remove("vicemenu.asi")
         applyDisabledExtension(in: dir, disabled: disabled)
-        writeDisabledSet(disabled, in: dir)
         refresh()
         statusMessage = "Switched to Single-Player (SixM disabled, ViceHook/VINCO enabled)."
     }
@@ -611,7 +605,6 @@ final class ModStore: ObservableObject {
         disabled.remove("sixm_host.dll")
         disabled.remove("sixm.dll")
         applyDisabledExtension(in: dir, disabled: disabled)
-        writeDisabledSet(disabled, in: dir)
         refresh()
         statusMessage = "Switched to Multiplayer (ViceHook/VINCO disabled, SixM enabled)."
     }
@@ -621,7 +614,6 @@ final class ModStore: ObservableObject {
         // Libraries stay on, since plugins depend on them.
         let disabled: Set<String> = enabled ? [] : Set(installedMods.filter { $0.tag != "Library" }.map(\.id))
         applyDisabledExtension(in: dir, disabled: disabled)
-        writeDisabledSet(disabled, in: dir)
         refresh()
         statusMessage = enabled ? "Enabled all \(installedMods.count) mods." : "Disabled \(disabled.count) mods. Libraries stay on."
     }
@@ -630,12 +622,6 @@ final class ModStore: ObservableObject {
         do {
             var trashed: NSURL?
             try FileManager.default.trashItem(at: mod.url, resultingItemURL: &trashed)
-            if let dir = modsDir {
-                var disabled = readDisabledSet(in: dir)
-                if disabled.remove(mod.id) != nil {
-                    writeDisabledSet(disabled, in: dir)
-                }
-            }
             refresh()
             statusMessage = "Moved \(mod.fileName) to the Trash."
             if let trashed = trashed as URL? {
@@ -818,28 +804,34 @@ final class ModStore: ObservableObject {
 
         // Performance tab — Tab 1: Audited experimental patches.
         // Every experimental patch starts DISABLED (false) by default and only activates when the user explicitly turns it on.
+        // Leave untouched/disabled toggles unset (nil) instead of forcing "0" over WinMac.app settings.
         let ud = UserDefaults.standard
         func patchBool(_ key: String, defaultValue: Bool) -> Bool {
             ud.object(forKey: key) == nil ? defaultValue : ud.bool(forKey: key)
         }
-        env["WINMAC_SERIES_S_POOLS"] = patchBool("perfOptIn_series_s_pools", defaultValue: false) ? "fit" : nil
-        env["WINMAC_DROP_PIPELINE_COPIES"] = patchBool("perfOptIn_drop_pipeline_copies", defaultValue: false) ? "1" : "0"
-        env["WINMAC_ZEROED_SLOT_TABLES"] = patchBool("perfOptIn_zeroed_slot_tables", defaultValue: false) ? "1" : "0"
-        env["WINMAC_SPILL_LIST"] = patchBool("perfOptIn_spill_list", defaultValue: false) ? "1" : "0"
-        env["WINMAC_METAL_SWEEP_SPREAD"] = patchBool("perfOptIn_sweep_spread", defaultValue: false) ? "1" : "0"
-        env["WINMAC_FAST_STREAM_RESOLVE"] = patchBool("perfOptIn_fast_stream_resolve", defaultValue: false) ? "1" : "0"
-        env["WINMAC_FAST_ROW_BOUNDS"] = patchBool("perfOptIn_fast_row_bounds", defaultValue: false) ? "1" : "0"
-        env["WINMAC_LAMP_SHADOWS"] = patchBool("perfOptIn_lamp_shadows", defaultValue: false) ? "3" : "0"
-        env["WINMAC_FAULT_PRIORITY"] = patchBool("perfOptIn_fault_priority", defaultValue: false) ? "1" : "0"
-        env["WINMAC_MTL4_CLAMP_BARRIER"] = patchBool("perfOptIn_clamp_barrier", defaultValue: false) ? "1" : "0"
-        env["WINMAC_REUSE_MFX_PREWARM"] = patchBool("perfOptIn_reuse_mfx_prewarm", defaultValue: false) ? "1" : "0"
-        env["WINMAC_SPLIT_BUF_HEAPS"] = patchBool("perfOptIn_split_buf_heaps", defaultValue: false) ? "1" : "0"
-        env["WINMAC_IR_CACHE_CAP"] = patchBool("perfOptIn_ir_cache_cap", defaultValue: false) ? "1" : "0"
-        env["WINMAC_PRESSURE_POOL_TRIM"] = patchBool("perfOptIn_pressure_pool_trim", defaultValue: false) ? "1" : "0"
-        env["WINMAC_PRESSURE_EVICT"] = patchBool("perfOptIn_pressure_evict", defaultValue: false) ? "1" : "0"
-        env["WINMAC_SHADOW_PRESSURE_SWEEP"] = patchBool("perfOptIn_shadow_pressure_sweep", defaultValue: false) ? "1" : "0"
-        env["WINMAC_RT_PRESSURE_EVICT"] = patchBool("perfOptIn_rt_pressure_evict", defaultValue: false) ? "1" : "0"
-        env["WINMAC_PAGER_PRESSURE_REAP"] = patchBool("perfOptIn_pager_pressure_reap", defaultValue: false) ? "1" : "0"
+        func applyOptIn(_ key: String, _ envKey: String, onValue: String = "1") {
+            if patchBool(key, defaultValue: false) {
+                env[envKey] = onValue
+            }
+        }
+        applyOptIn("perfOptIn_series_s_pools", "WINMAC_SERIES_S_POOLS", onValue: "fit")
+        applyOptIn("perfOptIn_drop_pipeline_copies", "WINMAC_DROP_PIPELINE_COPIES")
+        applyOptIn("perfOptIn_zeroed_slot_tables", "WINMAC_ZEROED_SLOT_TABLES")
+        applyOptIn("perfOptIn_spill_list", "WINMAC_SPILL_LIST")
+        applyOptIn("perfOptIn_sweep_spread", "WINMAC_METAL_SWEEP_SPREAD")
+        applyOptIn("perfOptIn_fast_stream_resolve", "WINMAC_FAST_STREAM_RESOLVE")
+        applyOptIn("perfOptIn_fast_row_bounds", "WINMAC_FAST_ROW_BOUNDS")
+        applyOptIn("perfOptIn_lamp_shadows", "WINMAC_LAMP_SHADOWS", onValue: "3")
+        applyOptIn("perfOptIn_fault_priority", "WINMAC_FAULT_PRIORITY")
+        applyOptIn("perfOptIn_clamp_barrier", "WINMAC_MTL4_CLAMP_BARRIER")
+        applyOptIn("perfOptIn_reuse_mfx_prewarm", "WINMAC_REUSE_MFX_PREWARM")
+        applyOptIn("perfOptIn_split_buf_heaps", "WINMAC_SPLIT_BUF_HEAPS")
+        applyOptIn("perfOptIn_ir_cache_cap", "WINMAC_IR_CACHE_CAP")
+        applyOptIn("perfOptIn_pressure_pool_trim", "WINMAC_PRESSURE_POOL_TRIM")
+        applyOptIn("perfOptIn_pressure_evict", "WINMAC_PRESSURE_EVICT")
+        applyOptIn("perfOptIn_shadow_pressure_sweep", "WINMAC_SHADOW_PRESSURE_SWEEP")
+        applyOptIn("perfOptIn_rt_pressure_evict", "WINMAC_RT_PRESSURE_EVICT")
+        applyOptIn("perfOptIn_pager_pressure_reap", "WINMAC_PAGER_PRESSURE_REAP")
 
         // Performance tab — Tab 2: Graphics & Performance Settings.
         func applyChoice(_ defaultsKey: String, _ envKey: String) {
@@ -849,15 +841,29 @@ final class ModStore: ObservableObject {
         }
         applyChoice("perfOutputSize", "WINMAC_OUTPUT")
         applyChoice("perfRenderMode", "WINMAC_UPSCALER_MODE")
-        applyChoice("perfUpscaler", "WINMAC_FIDELITYFX_METALFX")
+        // Translate fsr4-* choices properly instead of overwriting WINMAC_FIDELITYFX_METALFX raw.
+        if let upscaler = ud.string(forKey: "perfUpscaler"), upscaler != "default", !upscaler.isEmpty {
+            if upscaler.hasPrefix("fsr4-") {
+                env["WINMAC_FIDELITYFX_METALFX"] = "temporal"
+                env["WINMAC_FSR4"] = "412"
+                env["WINMAC_FSR4_MODE"] = String(upscaler.dropFirst(5))
+            } else {
+                env["WINMAC_FIDELITYFX_METALFX"] = upscaler
+                env["WINMAC_FSR4"] = nil
+                env["WINMAC_FSR4_MODE"] = nil
+            }
+        }
         applyChoice("perfPresentFilter", "WINMAC_METAL_PRESENT_FILTER")
         applyChoice("perfRetina", "WINMAC_METAL_RETINA")
         applyChoice("perfFrameGen", "WINMAC_METALFX_FG")
         applyChoice("perfFrameGenProject", "WINMAC_METALFX_FG_PROJECT")
-        if patchBool("perf16gbPreset", defaultValue: true) {
-            env["WINMAC_SET"] = "16gb"
-        } else if env["WINMAC_SET"] == "16gb" {
-            env["WINMAC_SET"] = nil
+        // Inherit WinMac.app's preset by default; only override WINMAC_SET=16gb when explicitly enabled in Leonida.
+        if ud.object(forKey: "perf16gbPreset") != nil {
+            if ud.bool(forKey: "perf16gbPreset") {
+                env["WINMAC_SET"] = "16gb"
+            } else if env["WINMAC_SET"] == "16gb" {
+                env["WINMAC_SET"] = nil
+            }
         }
         if patchBool("perfSpillShaders", defaultValue: false) {
             env["WINMAC_SPILL_SHADERS"] = "1"
@@ -882,20 +888,24 @@ final class ModStore: ObservableObject {
         applyChoice("perfWireOverlay", "WINMAC_WIRE_OVERLAY")
         applyChoice("perfAudioCushion", "WINMAC_AUDIO_CUSHION_MS")
         applyChoice("perfPrewarm", "WINMAC_PREWARM")
-        // CPU Runtime override (Rosetta 2 / Native ARM64 CrossArch / Native ARM64 FEX)
-        if let runtime = ud.string(forKey: "perfWineRuntime"), runtime != "default", !runtime.isEmpty {
-            switch runtime {
-            case "arm64-crossarch":
-                env["WINMAC_WINE_ARM64"] = "1"
-                env["WINMAC_ARM64_TRANSLATOR"] = "crossarch"
-            case "arm64-fex":
-                env["WINMAC_WINE_ARM64"] = "1"
-                env["WINMAC_ARM64_TRANSLATOR"] = "fex"
-            case "rosetta":
+        // CPU Runtime: default modded launches to Rosetta 2 explicitly so WinMac.app's vanilla
+        // Native ARM64 setting is never silently inherited. Only use ARM64EC when explicitly opted in.
+        let selectedRuntime = ud.string(forKey: "perfWineRuntime") ?? (context.isVanilla ? "default" : "rosetta")
+        switch selectedRuntime {
+        case "arm64-crossarch":
+            env["WINMAC_WINE_ARM64"] = "1"
+            env["WINMAC_ARM64_TRANSLATOR"] = "crossarch"
+        case "arm64-fex":
+            env["WINMAC_WINE_ARM64"] = "1"
+            env["WINMAC_ARM64_TRANSLATOR"] = "fex"
+        case "rosetta":
+            env["WINMAC_WINE_ARM64"] = nil
+            env["WINMAC_ARM64_TRANSLATOR"] = nil
+        default:
+            // "default" inherits WinMac.app's setting, except modded launches stay on Rosetta unless opted in.
+            if !context.isVanilla {
                 env["WINMAC_WINE_ARM64"] = nil
                 env["WINMAC_ARM64_TRANSLATOR"] = nil
-            default:
-                break
             }
         }
         // Verify Native ARM64 Wine is installed before attempting a CrossArch/FEX launch.
@@ -912,6 +922,16 @@ final class ModStore: ObservableObject {
             // Clear Rosetta-only bridge overrides when running ARM64EC.
             if env["BRIDGE_DIR"] == "metal-speaker-trial" {
                 env["BRIDGE_DIR"] = nil
+            }
+            // Pre-flight check: warn if any enabled mod is flagged Rosetta-only.
+            if !context.isVanilla {
+                let rosettaMods = installedMods
+                    .filter { $0.enabled && compatibilityBadges(for: $0).contains(where: { $0.text == "Rosetta" }) }
+                    .map(\.fileName)
+                if !rosettaMods.isEmpty {
+                    let names = rosettaMods.prefix(3).joined(separator: ", ")
+                    statusMessage = "Warning: Experimental ARM64EC enabled with Rosetta-flagged mod(s): \(names). Switch CPU Runtime to Rosetta 2 if unstable."
+                }
             }
         }
         if patchBool("perfNoHangWatchdog", defaultValue: false) {
@@ -932,10 +952,6 @@ final class ModStore: ObservableObject {
         }
         // Export native macOS WKWebView bridge details whenever any installed mod uses WebView2.
         if let mods = modsDir {
-            let loadOrderURL = mods.appendingPathComponent("loadorder.txt")
-            if FileManager.default.fileExists(atPath: loadOrderURL.path) {
-                env["WINMAC_MODS_LOADORDER"] = "Z:" + loadOrderURL.path.replacingOccurrences(of: "/", with: "\\")
-            }
             let webMods = WebViewBridge.scan(modsDir: mods)
             detectedWebViewMods = webMods
             if !webMods.isEmpty, let host = WebViewBridge.bundledHostURL {
@@ -964,7 +980,6 @@ final class ModStore: ObservableObject {
                 }
             }
             applyDisabledExtension(in: mods, disabled: disabled)
-            writeDisabledSet(disabled, in: mods)
 
             let wine = { (url: URL) in "Z:" + url.path.replacingOccurrences(of: "/", with: "\\") }
             try? FileManager.default.createDirectory(at: FasterMP.dataRoot, withIntermediateDirectories: true)
@@ -990,8 +1005,10 @@ final class ModStore: ObservableObject {
             env["WINMAC_MODS_DIR"] = "Z:" + mods.path.replacingOccurrences(of: "/", with: "\\")
         }
 
-        // Ask Wine to log every DLL it loads, so mod loading can be checked.
-        env["WINEDEBUG"] = [env["WINEDEBUG"], "+loaddll"].compactMap { $0 }.joined(separator: ",")
+        // Only enable verbose Wine DLL load tracing when diagnostics are opted in.
+        if UserDefaults.standard.bool(forKey: "launchWithDiagnostics") {
+            env["WINEDEBUG"] = [env["WINEDEBUG"], "+loaddll"].compactMap { $0 }.joined(separator: ",")
+        }
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/bash")
@@ -1100,50 +1117,25 @@ final class ModStore: ObservableObject {
         return (link + String(launcher.path.dropFirst(root.path.count)), link)
     }
 
-    private func loadOrderURL(in dir: URL) -> URL {
-        dir.appendingPathComponent("loadorder.txt")
-    }
-
+    /// Single source of truth: `.dll.disabled` / `.asi.disabled` file renames on disk.
     private func readDisabledSet(in dir: URL) -> Set<String> {
-        let url = loadOrderURL(in: dir)
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        let fm = FileManager.default
         var out = Set<String>()
-        for raw in text.components(separatedBy: .newlines) {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("-") || line.hasPrefix("!") {
-                let name = line.dropFirst().trimmingCharacters(in: .whitespaces).lowercased()
-                if !name.isEmpty && name != "*" && name != "all" {
-                    out.insert(name)
+        let scanDirs: [(url: URL, prefix: String)] = [
+            (dir, ""),
+            (dir.appendingPathComponent("plugins", isDirectory: true), "plugins/")
+        ]
+        for scan in scanDirs {
+            guard let entries = try? fm.contentsOfDirectory(at: scan.url, includingPropertiesForKeys: [.isRegularFileKey]) else { continue }
+            for url in entries {
+                let rawLower = url.lastPathComponent.lowercased()
+                if rawLower.hasSuffix(".dll.disabled") || rawLower.hasSuffix(".asi.disabled") {
+                    let activeLower = String(rawLower.dropLast(".disabled".count))
+                    out.insert(scan.prefix + activeLower)
                 }
             }
         }
         return out
-    }
-
-    private func writeDisabledSet(_ disabled: Set<String>, in dir: URL) {
-        let url = loadOrderURL(in: dir)
-        var lines: [String] = []
-        if let existing = try? String(contentsOf: url, encoding: .utf8) {
-            for raw in existing.components(separatedBy: .newlines) {
-                let trimmed = raw.trimmingCharacters(in: .whitespaces)
-                if trimmed.hasPrefix("-") || trimmed.hasPrefix("!") {
-                    let name = trimmed.dropFirst().trimmingCharacters(in: .whitespaces).lowercased()
-                    if name == "*" || name == "all" {
-                        lines.append(raw)
-                    }
-                    // drop old disabled entries; we re-emit active set below
-                } else if !trimmed.isEmpty {
-                    lines.append(raw)
-                }
-            }
-        } else {
-            lines.append("# Managed by Leonida Mod Loader")
-        }
-        for name in disabled.sorted() {
-            lines.append("-\(name)")
-        }
-        let content = lines.joined(separator: "\n") + "\n"
-        try? content.write(to: url, atomically: true, encoding: .utf8)
     }
 }
 
@@ -1189,11 +1181,13 @@ extension ModStore {
         if hasSinglePlayerMultiplayerConflict {
             out.append("WARNING: SixM and ViceHook are both enabled.")
         }
-        if let dir = modsDir,
-           let order = try? String(contentsOf: loadOrderURL(in: dir), encoding: .utf8) {
-            out.append("")
-            out.append("loadorder.txt:")
-            out.append(order)
+        if let dir = modsDir {
+            let disabled = readDisabledSet(in: dir)
+            if !disabled.isEmpty {
+                out.append("")
+                out.append("Disabled (.disabled renames):")
+                for name in disabled.sorted() { out.append("  \(name)") }
+            }
         }
 
         if let environment {

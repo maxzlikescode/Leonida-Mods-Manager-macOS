@@ -1,27 +1,18 @@
-# Leonida Mod Loader v2.5
+# Leonida Mod Loader v2.6
 
-A major update bringing a 3D Blender Mac mechanical keyboard overhaul to Keybinds, universal WebView2/CEF/Electron → native macOS `WKWebView` compatibility, automatic core WinMac patching at Setup start, per-mod compatibility badges, GitHub-formatted Markdown release notes, and Xcode 26 / Swift 6 build fixes.
+A stability and launch-reliability update fixing silent WinMac.app setting overrides, defaulting modded launches cleanly to Rosetta 2, switching mod enable/disable strictly to `.disabled` file renames, hardening the WinMac patcher with mandatory dry-run + automatic backup/rollback, and moving verbose DLL tracing behind a Diagnostics toggle.
 
 ## Highlights
 
-### Keybinds 3D Overhaul
-- **Interactive 100% Mac Mechanical Keyboard (Blender 3D / SceneKit)**: straight top-down 3D perspective view with tight key spacing, sculpted keycaps, boosted cyan-blue neon switch plate, and crisp CoreText key legends.
-- **Natural Mechanical Audio**: 8 full-tail click samples with round-robin pitch/volume variation and Reduce Motion support.
-- **Improved Detection Engine & DLL Inspection**: unified `KeybindEngine` scanning INI/CFG/TOML/JSON/XML/Lua/Luau plus read-only `.NET` and native `PE32/PE32+` IAT/export/call-site inspection, unique-mod conflict coloring (neutral / green / red), collapsible mod groups with auto-reveal search, and scan diagnostics.
+### Launch Reliability & WinMac.app Settings Fidelity
+- **Explicit Rosetta 2 Default for Mods**: `perfWineRuntime` now defaults to Rosetta 2, and even **Inherit WinMac.app** keeps modded launches on Rosetta 2 so a user's vanilla Native ARM64 setting never silently breaks mods. Native ARM64 options are clearly labeled **Experimental ARM64 · CrossArch** and **Experimental ARM64 · FEX** with a pre-flight warning when enabled alongside Rosetta-flagged mods.
+- **No Silent Overrides of WinMac.app Settings**:
+  - `16 GB Memory Preset` (`WINMAC_SET=16gb`) now defaults to off and only overrides WinMac.app when explicitly turned on in Leonida.
+  - Untouched/disabled experimental patch toggles stay unset (`nil`) instead of forcing `"0"`.
+  - Fixed `perfUpscaler` ordering so `fsr4-*` selections properly translate to `WINMAC_FIDELITYFX_METALFX=temporal`, `WINMAC_FSR4=412`, and `WINMAC_FSR4_MODE=<mode>` instead of being overwritten raw.
+- **Diagnostics Toggle for `WINEDEBUG=+loaddll`**: normal launches no longer force verbose DLL load tracing; added **Launch with Diagnostics** (off by default) under **Performance → Audio & Stability**.
 
-### Auto-Patching & Optional Patches
-- **Core WinMac Patches Auto-Apply at Setup Start**: Online NUI (`WKWebView`), mod filtering, pause menu rendering, ghost PE header wipe (`apps/winmac/src/run.rs`), and Wine ARM64EC unwind bounds patches (`ntdll.dll`) now stage/apply automatically with no toggle to disable them.
-- **Renamed to Optional Patches**: keeps **Disable WinMac F7 first-person keybind** as an optional toggle in both Setup and Performance.
-- **Preserves WinMac.app Setup Detection**: keeps existing `target/metal-arm64` / `target/metal-fsr4` bridge mtimes in sync after patching `metal-bridge.sh`, and ensures `-framework WebKit` is linked on every AppKit link line.
-- **Setup Wizard Polish**: fixed bouncing hero icon spacing so it never crowds step labels, and fixed Command Line Tools detection being blocked behind background auto-patching (plus direct CLT `swiftc` check).
-
-### WebView Compatibility & Per-Mod Badges
-- **Universal Native macOS `WKWebView` Host**: bundles `rgvi-phone-host-mac` (`winmac-mod://` scheme, `window.chrome.webview` & `window.external.invoke` shims, virtual host rewriting, configurable viewport/FPS/format, and JSON-over-stdio commands) for `real-garages-vi` / `phone-kit`-style and WebView2 mods.
-- **WebView2 / CEF / Electron Scanner**: detects embedded browser runtimes in background on `refresh()`, writes `webview-mods.json`, and exports `WINMAC_WEBVIEW2_MAC_HOST`, `WINMAC_WEBVIEW2_MODS`, and `WINMAC_WEBVIEW2_MANIFEST`.
-- **Per-Mod Compatibility Badges**: shows `WKWebView` / `CEF` / `Electron`, `Needs ViceHook`, `Needs VISE`, `ARM64 OK`, and `Rosetta` badges directly on mod rows and detailed explanations in the Inspector panel.
-- **Native ARM64 `loadorder.txt` Forwarding**: exports `WINMAC_MODS_LOADORDER` alongside `WINMAC_MODS_DIR`.
-
-### Fixes & Polish
-- **GitHub Markdown Release Notes**: the auto-updater popup now renders headings, bold/italic, inline code, fenced code blocks, lists, blockquotes, links, and dividers cleanly instead of raw asterisks.
-- **Xcode 26 & Swift 6 Compatibility**: split `RootView.body` in `App.swift` to fix the type-check timeout on `.onChange(of: store.pendingReport?.id)` and resolved `Sendable` warnings in `FasterMPOverlay.swift` and `OnlineView.swift`.
-- **Scoped `Fn+F2` HUD Hotkey & Configurable Loopback Port**: `Fn+F2` now only opens the mod HUD when Leonida launched the active game; `LEONIDA_NUI_PORT` / `nuiLoopbackPort` configures the local HTTP port (default `47821`) with automatic fallback on conflict.
+### Mod State & Patcher Safety
+- **`.disabled` Renames as Single Source of Truth**: mod enable/disable now reads and writes strictly via `*.dll.disabled` / `*.asi.disabled` renames in `mods/` and `mods/plugins/`. Removed `loadorder.txt` reading/writing and `WINMAC_MODS_LOADORDER` export so there is no conflicting state after crashes.
+- **Dry-Run Pre-Flight + Automatic Backup & Rollback**: `apply-nui-patch.py` now runs a full dry-run anchor validation before touching any file, backs up untouched originals to `.leonida-patch-backup/`, rolls back automatically on failure, and supports `--rollback`.
+- **Streaming Cache Check in `publish.rs`**: included the streaming comparison patch in `apply-nui-patch.py` to avoid loading full image copies into memory during `holds()`.

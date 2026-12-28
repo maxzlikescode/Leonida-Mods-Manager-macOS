@@ -628,6 +628,46 @@ def patch_ghost_pe_wipe(root: Path, dry_run: bool, changed: list[str]) -> None:
         dry_run=dry_run,
     ):
         changed.append("apps/winmac/src/run.rs (wipe masked original PE header)")
+    publish_rs = root / "crates/winmac-loader/src/publish.rs"
+    if publish_rs.is_file() and replace_any_once(
+        publish_rs,
+        [(
+            "fn holds(path: &Path, bytes: &[u8]) -> bool {\n"
+            "    std::fs::read(path).is_ok_and(|existing| existing == bytes)\n"
+            "}",
+            "fn holds(path: &Path, bytes: &[u8]) -> bool {\n"
+            "    use std::io::Read;\n"
+            "    let Ok(meta) = std::fs::metadata(path) else {\n"
+            "        return false;\n"
+            "    };\n"
+            "    if meta.len() != bytes.len() as u64 {\n"
+            "        return false;\n"
+            "    }\n"
+            "    let Ok(mut file) = std::fs::File::open(path) else {\n"
+            "        return false;\n"
+            "    };\n"
+            "    let mut buf = [0u8; 64 * 1024];\n"
+            "    let mut pos = 0usize;\n"
+            "    while pos < bytes.len() {\n"
+            "        let want = (bytes.len() - pos).min(buf.len());\n"
+            "        match file.read(&mut buf[..want]) {\n"
+            "            Ok(0) => return false,\n"
+            "            Ok(n) => {\n"
+            "                if buf[..n] != bytes[pos..pos + n] {\n"
+            "                    return false;\n"
+            "                }\n"
+            "                pos += n;\n"
+            "            }\n"
+            "            Err(_) => return false,\n"
+            "        }\n"
+            "    }\n"
+            "    true\n"
+            "}",
+        )],
+        "let mut buf = [0u8; 64 * 1024];",
+        dry_run=dry_run,
+    ):
+        changed.append("crates/winmac-loader/src/publish.rs (stream-compare without PE heap copy)")
 
 
 def patch_arm64ec_unwind(root: Path, here: Path, dry_run: bool, changed: list[str]) -> None:
@@ -649,11 +689,55 @@ def patch_arm64ec_unwind(root: Path, here: Path, dry_run: bool, changed: list[st
         changed.append(f"tools/macos/patches-wine12/{name}")
 
 
+def backup_targets(root: Path, rel_paths: list[str]) -> Path:
+    backup_dir = root / ".leonida-patch-backup"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    for rel in rel_paths:
+        src = root / rel
+        dst = backup_dir / rel
+        if src.is_file() and not dst.is_file():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+    return backup_dir
+
+
+def rollback_targets(root: Path) -> int:
+    backup_dir = root / ".leonida-patch-backup"
+    if not backup_dir.is_dir():
+        print(f"No backup found at {backup_dir}", file=sys.stderr)
+        return 1
+    restored = 0
+    for src in backup_dir.rglob("*"):
+        if not src.is_file():
+            continue
+        rel = src.relative_to(backup_dir)
+        dst = root / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        restored += 1
+    print(f"Restored {restored} file(s) from {backup_dir}")
+    return 0
+
+
+def run_patches(root: Path, here: Path, features: set[str], dry_run: bool, changed: list[str]) -> None:
+    if ("nui" in features) or ("pause_menu" in features):
+        patch_bridge_and_nui(root, here, features, dry_run, changed)
+    if "mod_filter" in features:
+        patch_mod_filter(root, dry_run, changed)
+    if "no_f7_fp" in features:
+        patch_no_f7_fp(root, dry_run, changed)
+    if "ghost_pe_wipe" in features:
+        patch_ghost_pe_wipe(root, dry_run, changed)
+    if "arm64ec_unwind" in features:
+        patch_arm64ec_unwind(root, here, dry_run, changed)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Apply WinMac NUI/mod-filter/pause-menu/F7/CrossArch patches.")
     parser.add_argument("root", help="Path to the user's WinMac checkout")
     parser.add_argument("--features", default="nui,mod_filter,pause_menu", help="Comma-separated feature list")
     parser.add_argument("--dry-run", action="store_true", help="Verify anchors without modifying files")
+    parser.add_argument("--rollback", action="store_true", help="Restore files from .leonida-patch-backup")
     args = parser.parse_args()
 
     root = Path(args.root).resolve()
@@ -664,43 +748,60 @@ def main() -> int:
         print(f"Not a valid WinMac checkout (missing tools/macos/metal-bridge.sh): {root}", file=sys.stderr)
         return 1
 
-    changed: list[str] = []
+    if args.rollback:
+        return rollback_targets(root)
+
+    # Always run a full dry-run check first so a broken anchor never half-patches the checkout.
+    planned: list[str] = []
     try:
-        if ("nui" in features) or ("pause_menu" in features):
-            patch_bridge_and_nui(root, here, features, args.dry_run, changed)
-        if "mod_filter" in features:
-            patch_mod_filter(root, args.dry_run, changed)
-        if "no_f7_fp" in features:
-            patch_no_f7_fp(root, args.dry_run, changed)
-        if "ghost_pe_wipe" in features:
-            patch_ghost_pe_wipe(root, args.dry_run, changed)
-        if "arm64ec_unwind" in features:
-            patch_arm64ec_unwind(root, here, args.dry_run, changed)
+        run_patches(root, here, features, True, planned)
     except Exception as exc:
-        print(f"Patch error: {exc}", file=sys.stderr)
+        print(f"Dry-run failed (no files modified): {exc}", file=sys.stderr)
         return 1
 
     if args.dry_run:
-        print(f"Dry-run OK for {root} ({len(changed)} step(s) would apply)")
-    elif changed:
-        # Keep WinMac.app's Setup detection from falsely treating existing ARM64 / FSR 4
-        # bridges as "not installed" when metal-bridge.sh's mtime advances.
-        if any(step.startswith("tools/macos/metal-bridge.sh") for step in changed):
-            mb = root / "tools/macos/metal-bridge.sh"
-            mb_mtime = mb.stat().st_mtime if mb.is_file() else None
-            if mb_mtime is not None:
-                for rel in (
-                    "target/metal-arm64/aarch64-windows/winmac_metal.dll",
-                    "target/metal-fsr4/x86_64-windows/winmac_metal.dll",
-                    "target/metal-fsr4/aarch64-windows/winmac_metal.dll",
-                ):
-                    art = root / rel
-                    if art.is_file() and art.stat().st_mtime < mb_mtime:
-                        os.utime(art, (mb_mtime, mb_mtime))
-                        print(f"note: preserved Setup detection mtime on {rel} (rebuild when convenient to pick up latest bridge patch)")
-        print(f"Patched WinMac ({len(changed)} step(s)) in {root}")
-    else:
+        print(f"Dry-run OK for {root} ({len(planned)} step(s) would apply)")
+        return 0
+
+    if not planned:
         print(f"Already up to date in {root}")
+        return 0
+
+    backup_candidates = [
+        "tools/macos/metal-bridge.sh",
+        "apps/winmac/src/mods.rs",
+        "apps/winmac/src/main.rs",
+        "apps/winmac/src/run.rs",
+        "apps/winmac/src/nui.rs",
+        "apps/winmac/src/nui_stage.rs",
+        "crates/winmac-loader/src/publish.rs",
+    ]
+    backup_targets(root, backup_candidates)
+
+    changed: list[str] = []
+    try:
+        run_patches(root, here, features, False, changed)
+    except Exception as exc:
+        print(f"Patch error: {exc} — rolling back", file=sys.stderr)
+        rollback_targets(root)
+        return 1
+
+    # Keep WinMac.app's Setup detection from falsely treating existing ARM64 / FSR 4
+    # bridges as "not installed" when metal-bridge.sh's mtime advances.
+    if any(step.startswith("tools/macos/metal-bridge.sh") for step in changed):
+        mb = root / "tools/macos/metal-bridge.sh"
+        mb_mtime = mb.stat().st_mtime if mb.is_file() else None
+        if mb_mtime is not None:
+            for rel in (
+                "target/metal-arm64/aarch64-windows/winmac_metal.dll",
+                "target/metal-fsr4/x86_64-windows/winmac_metal.dll",
+                "target/metal-fsr4/aarch64-windows/winmac_metal.dll",
+            ):
+                art = root / rel
+                if art.is_file() and art.stat().st_mtime < mb_mtime:
+                    os.utime(art, (mb_mtime, mb_mtime))
+                    print(f"note: preserved Setup detection mtime on {rel} (rebuild when convenient to pick up latest bridge patch)")
+    print(f"Patched WinMac ({len(changed)} step(s)) in {root}")
     return 0
 
 
