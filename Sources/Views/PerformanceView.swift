@@ -129,6 +129,7 @@ struct PerformanceView: View {
     @AppStorage("perfRetina") private var retina = "default"
     @AppStorage("perfFrameGen") private var frameGen = "default"
     @AppStorage("perfFrameGenProject") private var frameGenProject = "default"
+    @AppStorage("perfFrameGenFactor") private var frameGenFactor = "default"
 
     @AppStorage("perf16gbPreset") private var preset16gb = false
     @AppStorage("perfSpillShaders") private var spillShaders = false
@@ -152,6 +153,7 @@ struct PerformanceView: View {
     @AppStorage("perfNoHangWatchdog") private var noHangWatchdog = false
     @AppStorage("perfFixSkinRgb") private var fixSkinRgb = false
     @AppStorage("perfFixBlackFlicker") private var fixBlackFlicker = false
+    @AppStorage("perfHdrXdr") private var hdrXdr = false
 
     private static let chipName: String = {
         var size = 0
@@ -804,6 +806,18 @@ struct PerformanceView: View {
                     )
                     Divider().opacity(0.6)
                     pickerRow(
+                        title: "Frame Generation Factor",
+                        subtitle: "3× makes two, 4× makes three frames between every two rendered (even 120 Hz cadence at 30 base FPS). Apple M5 · macOS 27.",
+                        selection: $frameGenFactor,
+                        choices: [
+                            ("default", "2× (Default)"),
+                            ("2", "2×"),
+                            ("3", "3× (Experimental)"),
+                            ("4", "4× (Experimental)"),
+                        ]
+                    )
+                    Divider().opacity(0.6)
+                    pickerRow(
                         title: "Retina Backing",
                         subtitle: "Draws at display pixel density. Turn off if the window stays black.",
                         selection: $retina,
@@ -984,6 +998,12 @@ struct PerformanceView: View {
                     )
                     Divider().opacity(0.6)
                     toggleRow(
+                        title: "Apple XDR HDR Preset (M5 / MacBook Pro)",
+                        subtitle: "Enables HDR10 with WINMAC_HDR_PRESET=xdr, BT.2390 tone mapping, 200-nit HUD cap, and shadow lift so menus don't clip to white.",
+                        isOn: $hdrXdr
+                    )
+                    Divider().opacity(0.6)
+                    toggleRow(
                         title: "Fix Random Black Flickers",
                         subtitle: "Stops aggressive post-scene render-target eviction and enables cull waiting to prevent black flashes and blinking scenery.",
                         isOn: $fixBlackFlicker
@@ -1021,6 +1041,7 @@ struct PerformanceView: View {
                         retina = "default"
                         frameGen = "default"
                         frameGenProject = "default"
+                        frameGenFactor = "default"
                         preset16gb = true
                         spillShaders = false
                         metalGovernor = "default"

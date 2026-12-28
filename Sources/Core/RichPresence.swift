@@ -17,6 +17,21 @@ final class RichPresence: ObservableObject {
     @Published var preferInGame = UserDefaults.standard.bool(forKey: "rpcPreferInGame") {
         didSet { UserDefaults.standard.set(preferInGame, forKey: "rpcPreferInGame") }
     }
+    @Published var showMacFlex = (UserDefaults.standard.object(forKey: "rpcShowMacFlex") == nil) ? true : UserDefaults.standard.bool(forKey: "rpcShowMacFlex") {
+        didSet { UserDefaults.standard.set(showMacFlex, forKey: "rpcShowMacFlex") }
+    }
+    static let macFlexTag: String = {
+        var size = 0
+        sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0)
+        var chip = "Apple Silicon"
+        if size > 0 {
+            var buf = [CChar](repeating: 0, count: size)
+            sysctlbyname("machdep.cpu.brand_string", &buf, &size, nil, 0)
+            let raw = String(cString: buf).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !raw.isEmpty { chip = raw }
+        }
+        return "Mac · \(chip)"
+    }()
     /// Only what differs from config.json.
     @Published var settings = UserDefaults.standard.dictionary(forKey: "rpcSettings") ?? [:] {
         didSet { UserDefaults.standard.set(settings, forKey: "rpcSettings") }
@@ -178,7 +193,27 @@ final class RichPresence: ObservableObject {
             return
         }
         problem = ""
-        let activity = reply["activity"] as? [String: Any]
+        var activity = reply["activity"] as? [String: Any]
+        if showMacFlex, var act = activity {
+            let tag = Self.macFlexTag
+            let currentState = (act["state"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if currentState.isEmpty {
+                act["state"] = "on \(tag)"
+            } else if !currentState.contains("Mac ·") {
+                let joined = "\(currentState) · \(tag)"
+                act["state"] = joined.count <= 128 ? joined : currentState
+            }
+            if var assets = act["assets"] as? [String: String] {
+                let lt = (assets["large_text"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if lt.isEmpty {
+                    assets["large_text"] = "Playing on \(tag)"
+                } else if !lt.contains("Mac ·") {
+                    assets["large_text"] = String("\(lt) · \(tag)".prefix(128))
+                }
+                act["assets"] = assets
+            }
+            activity = act
+        }
         let newCard = activity.map(Self.makeCard)
         if card != newCard { card = newCard }
         appID = reply["app_id"] as? String ?? ""

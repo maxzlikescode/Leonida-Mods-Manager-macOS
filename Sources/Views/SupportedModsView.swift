@@ -47,20 +47,6 @@ struct SupportedModsView: View {
 
     static let catalog: [SupportedModEntry] = [
         SupportedModEntry(
-            id: "discord-rpc",
-            name: "Game Discord Rich Presence",
-            files: ["vise-luau.asi", "discord_rpc.lua", "gta6_rpc.py"],
-            badge: "macOS Bridge",
-            badgeColor: .indigo,
-            mode: "Discord Status & Telemetry",
-            hotkeys: "Auto-runs via LaunchAgent",
-            summary: "Shows your exact map region, vehicle, character, wanted stars, and live radio track + progress bar on Discord using a native macOS Python bridge and vise-luau.asi.",
-            notes: "Requires Discord open. Uses ~/Library/Application Support/WinMac/gta6-discord-rpc/ and writes live telemetry to mods/scripts/.data/discord_rpc.json.",
-            githubRepo: "michaelpopi1/GTA-VI-Rich-Presence",
-            githubURL: "https://github.com/michaelpopi1/GTA-VI-Rich-Presence",
-            assetKeywords: ["linux", "tar.gz", "zip"]
-        ),
-        SupportedModEntry(
             id: "kerosene",
             name: "Kerosene Trainer",
             files: ["kerosene.asi"],
@@ -75,62 +61,18 @@ struct SupportedModsView: View {
             assetKeywords: ["victory", "zip", "asi"]
         ),
         SupportedModEntry(
-            id: "vicehook",
-            name: "ViceHook Script Host",
-            files: ["vicehook.dll"],
-            badge: "Core Host · ABI 1.8",
-            badgeColor: .cyan,
-            mode: "Plugin & Console Host",
-            hotkeys: "` Console · Insert Reload",
-            summary: "Core hook and VISE ABI compatibility host that loads .asi plugins, exposes the interactive console, and runs script ticks on the game’s script thread.",
-            notes: "Required for Kerosene.asi, BrutalFistfightsVI.asi, GoreVI.asi, and vise-luau.asi.",
-            githubRepo: "0x000NULL/vicehook",
-            githubURL: "https://github.com/0x000NULL/vicehook",
-            assetKeywords: [],
-            assetPattern: #"^ViceHook-[0-9.]+-windows-x64\.zip$"#
-        ),
-        SupportedModEntry(
-            id: "vise",
-            name: "VISE Script Extender",
-            files: ["vise_core.dll", "vise-luau.asi"],
-            badge: "Luau Runtime",
-            badgeColor: .purple,
-            mode: "Luau Scripts & Extensions",
-            hotkeys: "Fn+F4 Menu · Insert Overlay",
-            summary: "Script extender and Luau runtime used by mods like Game Discord Rich Presence. vise-luau.asi also loads standalone under ViceHook’s VISE ABI 1.8 host.",
-            notes: "Keep helper libraries in mods/scripts/lib/ so Luau require() calls resolve cleanly.",
-            githubRepo: "letilav0/VISE",
-            githubURL: "https://github.com/letilav0/VISE",
-            assetKeywords: [],
-            assetPattern: #"^VISE-Runner-Bundle-.*windows-x64\.zip$"#
-        ),
-        SupportedModEntry(
-            id: "sixm",
-            name: "SixM Multiplayer",
-            files: ["sixm_host.dll", "sixm.dll"],
-            badge: "Metal Bridge",
-            badgeColor: .green,
-            mode: "Online / Free Roam",
-            hotkeys: "Fn+F8 Menu · Fn+F9 Console · Ctrl+Shift+F8 Release",
-            summary: "Online multiplayer client wired straight into WinMac’s native Metal overlay with positioned panels, alpha transparency, and live mirroring in this app.",
-            notes: "Close the menu with Fn+F8 when loading in so WASD and item controls work normally.",
-            githubRepo: nil,
-            githubURL: nil,
-            assetKeywords: []
-        ),
-        SupportedModEntry(
-            id: "gta6master",
-            name: "Overlay Trainer",
-            files: ["gta6master.dll"],
-            badge: "IPC Deferred",
-            badgeColor: .green,
-            mode: "Single-Player & Online",
-            hotkeys: "Trainer Window (F-key / focus capture)",
-            summary: "Deferred overlay trainer that waits for the game window before launching its IPC menu and automatically holds game input while focused.",
-            notes: "Works standalone or alongside SixM.",
-            githubRepo: nil,
-            githubURL: nil,
-            assetKeywords: []
+            id: "wavestar-radio",
+            name: "Wavestar Radio (vi_radio)",
+            files: ["vi_radio.asi"],
+            badge: "ViceHook · Rosetta",
+            badgeColor: .orange,
+            mode: "Custom In-Game Radio",
+            hotkeys: "Radio Wheel (In-Game)",
+            summary: "Adds custom streaming stations (Spotify, Apple Music, Deezer, Spotifast) to the in-game radio wheel via ViceHook.",
+            notes: "Leonida writes a macOS-safe vi_radio.toml (auto_update = false) to avoid winhttp.dll/secur32.dll crashes. Because Windows WinRT media session APIs (GSMTC) do not exist in Wine, use Rosetta 2 and Leonida’s built-in macOS Radio controls for live macOS Spotify / Apple Music playback.",
+            githubRepo: "c4k3ss/GTA-VI-Spotify-Radio",
+            githubURL: "https://github.com/c4k3ss/GTA-VI-Spotify-Radio",
+            assetKeywords: ["vi_radio", "zip", "asi"]
         ),
     ]
 
@@ -138,7 +80,7 @@ struct SupportedModsView: View {
         VStack(alignment: .leading, spacing: 0) {
             PageHeader(
                 "Supported Mods",
-                subtitle: "Verified integrations and dependencies for WinMac v\(store.appVersion)."
+                subtitle: "Almost every mod is supported except for D3D12 mods. Featured integrations for WinMac v\(store.appVersion)."
             ) {
                 Button { store.openModsFolder() } label: { Label("Mods Folder", systemImage: "folder") }
                     .controlSize(.small)

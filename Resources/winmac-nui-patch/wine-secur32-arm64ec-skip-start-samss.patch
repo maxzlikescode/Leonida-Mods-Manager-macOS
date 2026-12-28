@@ -1,0 +1,13 @@
+--- a/dlls/secur32/lsa.c
++++ b/dlls/secur32/lsa.c
+@@ -132,6 +132,10 @@ static BOOL start_samss(void)
+     BOOL ret = FALSE;
+ 
+     TRACE("\n");
++#ifdef __arm64ec__
++    /* Avoid OpenSCManagerW -> NdrClientCall2 crash on ARM64EC during DllMain. */
++    return FALSE;
++#endif
+ 
+     if (!(scm = OpenSCManagerW(NULL, NULL, 0)))
+     {

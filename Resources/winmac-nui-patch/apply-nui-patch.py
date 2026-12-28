@@ -715,6 +715,7 @@ def patch_arm64ec_unwind(root: Path, here: Path, dry_run: bool, changed: list[st
     for name in (
         "wine-ntdll-arm64ec-xstate-bounds.patch",
         "wine-ntdll-arm64ec-rtliseccode-bounds.patch",
+        "wine-secur32-arm64ec-skip-start-samss.patch",
     ):
         src = here / name
         dst = dst_dir / name

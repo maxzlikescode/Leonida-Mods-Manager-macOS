@@ -43,7 +43,9 @@ struct LeonidaModLoaderApp: App {
     var body: some Scene {
         WindowGroup("Leonida Mod Loader") {
             RootView(store: store, sixmMonitor: sixmMonitor, rpc: rpc)
-                .task { Task { await rpc.run(store) } }
+                .task {
+                    Task { await rpc.run(store) }
+                }
                 .frame(minWidth: 900, minHeight: 620)
         }
         .windowResizability(.contentMinSize)
@@ -158,8 +160,8 @@ struct RootView: View {
             report: report,
             hasGameDir: store.modsDir != nil,
             onCancel: { store.cancelPending() },
-            onInstall: {
-                store.installPending()
+            onInstall: { githubRepo in
+                store.installPending(githubRepo: githubRepo)
                 // pendingReport is cleared only when the install succeeded.
                 if store.pendingReport == nil { ZipRecord.save(report) }
             }
@@ -1688,7 +1690,13 @@ struct AnalysisSheet: View {
     let report: ModAnalysisReport
     let hasGameDir: Bool
     let onCancel: () -> Void
-    let onInstall: () -> Void
+    let onInstall: (String) -> Void
+
+    @State private var githubRepoText = ""
+
+    private var normalizedRepo: String? {
+        ModStore.normalizeGitHubRepo(githubRepoText)
+    }
 
     var verdictColor: Color {
         switch report.verdict {
@@ -1728,6 +1736,36 @@ struct AnalysisSheet: View {
             }
 
             Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(normalizedRepo != nil ? .green : Theme.accent)
+                    Text("Auto-Update Repository")
+                        .font(.subheadline.weight(.semibold))
+                    Text("Optional")
+                        .font(.caption2.weight(.medium))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.secondary.opacity(0.16)))
+                        .foregroundStyle(.secondary)
+                }
+                TextField("Enter the mods github repo to enable auto update", text: $githubRepoText)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.subheadline)
+                if let repo = normalizedRepo {
+                    Label("Will track github.com/\(repo) for updates", systemImage: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                } else if !githubRepoText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Label("Enter owner/repo or a full https://github.com/owner/repo link", systemImage: "exclamationmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -1786,7 +1824,9 @@ struct AnalysisSheet: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
-                Button(report.verdict == .incompatible ? "Add Anyway" : "Add to Mods", action: onInstall)
+                Button(report.verdict == .incompatible ? "Add Anyway" : "Add to Mods") {
+                    onInstall(githubRepoText)
+                }
                     .buttonStyle(.borderedProminent)
                     .tint(report.verdict == .incompatible ? .red : Theme.accent)
                     .disabled(!hasGameDir || report.installableFiles.isEmpty)
