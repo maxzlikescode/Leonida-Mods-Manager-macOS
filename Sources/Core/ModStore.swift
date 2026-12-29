@@ -1021,13 +1021,6 @@ final class ModStore: ObservableObject {
         applyOptIn("perfOptIn_fault_priority", "WINMAC_FAULT_PRIORITY")
         applyOptIn("perfOptIn_clamp_barrier", "WINMAC_MTL4_CLAMP_BARRIER")
         applyOptIn("perfOptIn_reuse_mfx_prewarm", "WINMAC_REUSE_MFX_PREWARM")
-        applyOptIn("perfOptIn_split_buf_heaps", "WINMAC_SPLIT_BUF_HEAPS")
-        applyOptIn("perfOptIn_ir_cache_cap", "WINMAC_IR_CACHE_CAP")
-        applyOptIn("perfOptIn_pressure_pool_trim", "WINMAC_PRESSURE_POOL_TRIM")
-        applyOptIn("perfOptIn_pressure_evict", "WINMAC_PRESSURE_EVICT")
-        applyOptIn("perfOptIn_shadow_pressure_sweep", "WINMAC_SHADOW_PRESSURE_SWEEP")
-        applyOptIn("perfOptIn_rt_pressure_evict", "WINMAC_RT_PRESSURE_EVICT")
-        applyOptIn("perfOptIn_pager_pressure_reap", "WINMAC_PAGER_PRESSURE_REAP")
 
         // Performance tab — Tab 2: Graphics & Performance Settings.
         func applyChoice(_ defaultsKey: String, _ envKey: String) {
@@ -1136,34 +1129,6 @@ final class ModStore: ObservableObject {
             // Clear Rosetta-only bridge overrides when running ARM64EC.
             if env["BRIDGE_DIR"] == "metal-speaker-trial" {
                 env["BRIDGE_DIR"] = nil
-            }
-            // Pre-flight check: verify ARM64 Wine has Leonida's ntdll unwind patches compiled in.
-            // Without rebuilding wine-arm64 after copying patches-wine12/*.patch, CrossArch can fault
-            // at ntdll.dll and abort with IndirectBranchHashMap key != 0 (~7s after start).
-            if !context.isVanilla {
-                let patchState = Self.arm64WinePatchStatus(at: root)
-                if patchState.needsRebuild {
-                    let alert = NSAlert()
-                    alert.alertStyle = .warning
-                    alert.messageText = "ARM64 Wine Missing Unwind Patches"
-                    alert.informativeText = "\(patchState.reason)\n\nLaunching modded CrossArch/ARM64 with an unpatched ntdll.dll can crash ~7 seconds in (ntdll 0xc0000005 / IndirectBranchHashMap key != 0).\n\nSwitch to Rosetta 2 for immediate stability, or rebuild ARM64 Wine to compile the patches in."
-                    alert.addButton(withTitle: "Switch to Rosetta 2")
-                    if patchState.canRebuild {
-                        alert.addButton(withTitle: "Rebuild ARM64 Wine")
-                    }
-                    alert.addButton(withTitle: "Launch Anyway")
-                    let resp = alert.runModal()
-                    if resp == .alertFirstButtonReturn {
-                        ud.set("rosetta", forKey: "perfWineRuntime")
-                        env["WINMAC_WINE_ARM64"] = nil
-                        env["WINMAC_ARM64_TRANSLATOR"] = nil
-                        statusMessage = "Switched CPU Runtime to Rosetta 2 for modded stability."
-                    } else if patchState.canRebuild && resp == .alertSecondButtonReturn {
-                        isLaunching = false
-                        rebuildArm64Wine(at: root)
-                        return
-                    }
-                }
             }
             // Pre-flight check: warn if any enabled mod is flagged Rosetta-only.
             if !context.isVanilla {

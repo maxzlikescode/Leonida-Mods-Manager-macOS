@@ -125,13 +125,13 @@ static int fg_effective_factor(double ema_dt)
     static int bad_run = 0;
     static int good_run = 0;
     if (active == 4) {
-        if (ema_dt > 0.052) { // < ~19.2 fps base
+        if (ema_dt > 0.068) { // < ~14.7 fps base
             good_run = 0;
             if (++bad_run >= 8) {
                 active = 3;
                 bad_run = 0;
                 const double ms = ema_dt * 1000.0;
-                const char *reason = (ms >= 68.0) ? "heavy lag spike" : "frame time spike";
+                const char *reason = (ms >= 85.0) ? "heavy lag spike" : "frame time spike";
                 fprintf(stderr, "winmac_metal: fg auto: 4x -> 3x (ema_ms=%.1f)\n", ms);
                 fg_auto_write_event(4, 3, ms, reason);
             }
@@ -139,7 +139,7 @@ static int fg_effective_factor(double ema_dt)
             bad_run = 0;
         }
     } else {
-        if (ema_dt < 0.041) { // > ~24.4 fps base
+        if (ema_dt < 0.048) { // > ~20.8 fps base
             bad_run = 0;
             if (++good_run >= 20) {
                 active = 4;
@@ -405,7 +405,9 @@ static void fg3_submit(int set, int made, id<MTLSharedEvent> ev, u64 value, int 
                 if (useSharp) {
                     // Per-factor adaptive sharpen: strongest at midpoint (1/2), lighter at 1/4, 3/4, 1/3, 2/3.
                     // Slightly softer base on HDR10 formats (PQ) to keep bright lights clean.
-                    const BOOL isHDR = (fg3_copy_format == MTLPixelFormatRGB10A2Unorm || fg3_copy_format == MTLPixelFormatRGBA16Float);
+                    const BOOL isHDR = (fg3_copy_format == MTLPixelFormatBGR10A2Unorm ||
+                                        fg3_copy_format == MTLPixelFormatRGB10A2Unorm ||
+                                        fg3_copy_format == MTLPixelFormatRGBA16Float);
                     float base = (count == 4) ? ((i == 1) ? 0.20f : 0.12f) : 0.15f;
                     float strength = isHDR ? (base * 0.85f) : base;
                     [e setFragmentBytes:&strength length:sizeof(strength) atIndex:0];

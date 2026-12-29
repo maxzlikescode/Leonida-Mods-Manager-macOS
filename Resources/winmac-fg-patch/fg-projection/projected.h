@@ -59,7 +59,7 @@ static BOOL fg_project_thirds(void)
     return e && (!strcmp(e, "3") || !strcmp(e, "4"));
 }
 
-static BOOL fg_project_fourths(void)
+__attribute__((unused)) static BOOL fg_project_fourths(void)
 {
     const char *e = getenv("WINMAC_METALFX_FG_FACTOR");
     return e && !strcmp(e, "4");

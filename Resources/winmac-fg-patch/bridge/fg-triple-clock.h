@@ -6,8 +6,9 @@
 typedef struct {
     double next;       // when the next interval's first picture is due if it comes in time; 0: start afresh
     double step;       // from the last picture of the interval before to `next`
-    double hist[5];    // rolling dt history for median smoothing
-    double smooth_dt;  // rate-limited smoothed dt
+    double hist[5];    // rolling dt history for single-outlier median filtering
+    double last_dt;    // previous raw dt to detect sustained regime changes quickly
+    double smooth_dt;  // active interval after outlier rejection
     int hist_n;
     int hist_i;
 } FG3Clock;
@@ -30,26 +31,29 @@ static double fg3_median_dt(const double *h, int n)
 }
 
 // Fills due[0..count) for a picture whose `count` presents (made ones, then the real one) are ready at `ready`, spread
-// evenly over a smoothed `dt`. A late picture moves the clock back at once. One that comes early keeps the cadence, and the wait
-// for it shrinks by a thirtieth each time. A longer wait, such as a hitch leaves behind, shrinks by a third of a step each
-// time: gone within a second, and no picture is ever due before the one shown last (the display would drop one of the two).
+// evenly over `dt` (with single-spike median rejection that still snaps immediately on sustained changes).
+// A late picture moves the clock back at once. One that comes early keeps the cadence, and the wait for it shrinks by a
+// thirtieth each time. A longer wait, such as a hitch leaves behind, shrinks by a third of a step each time: gone within
+// a second, and no picture is ever due before the one shown last (the display would drop one of the two).
 static void fg3_plan(FG3Clock *c, double ready, double dt, int count, double *due)
 {
     if (!(dt > 0.004)) dt = 0.004;
     if (dt > 0.125) dt = 0.125;
     if (count < 1) count = 1;
 
-    // 5-sample rolling median + ±25% jump clamp so one streaming spike does not rubber-band pacing.
+    // Single-outlier filter: keep a 5-sample median against isolated spikes, but snap
+    // straight to the new interval as soon as two consecutive samples agree within 20%.
+    // This keeps 2x/3x responsive on sharp drops (e.g. 50 ms -> 16 ms) with no drag.
+    double prev_raw = c->last_dt;
+    c->last_dt = dt;
     c->hist[c->hist_i] = dt;
     c->hist_i = (c->hist_i + 1) % 5;
     if (c->hist_n < 5) c->hist_n++;
-    double med = fg3_median_dt(c->hist, c->hist_n);
-    if (!(c->smooth_dt > 0.0)) {
-        c->smooth_dt = med;
+    int sustained = (prev_raw > 0.0) && (fabs(dt - prev_raw) <= 0.20 * (dt > prev_raw ? dt : prev_raw));
+    if (!(c->smooth_dt > 0.0) || sustained) {
+        c->smooth_dt = dt;
     } else {
-        double lo = c->smooth_dt * 0.75;
-        double hi = c->smooth_dt * 1.25;
-        c->smooth_dt = med < lo ? lo : (med > hi ? hi : med);
+        c->smooth_dt = fg3_median_dt(c->hist, c->hist_n);
     }
     dt = c->smooth_dt;
 

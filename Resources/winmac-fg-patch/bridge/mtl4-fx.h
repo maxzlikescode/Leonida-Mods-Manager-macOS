@@ -289,8 +289,8 @@ static id<MTLTexture> mtl4_fx4_prepare(
 {
     if (fx4_failed || !mtl4_fx_is_ready || !mtl4_fx_compiler || plane.width > width || plane.height > height) return nil;
     if (plane.width == width && plane.height == height) return nil; // Nothing to scale: nearest is exact.
-    // Skip redundant spatial upscale when the drawable is within ~5% of output size (saves 4 passes/frame with 4x FG).
-    if (width <= (NSUInteger)(plane.width * 1.05f) && height <= (NSUInteger)(plane.height * 1.05f)) return nil;
+    // Skip redundant spatial upscale when the drawable is within ~5% of output size (4x FG only, saves 4 passes/frame).
+    if (fg3_factor() >= 4 && width <= (NSUInteger)(plane.width * 1.05f) && height <= (NSUInteger)(plane.height * 1.05f)) return nil;
     if (fx4_scaler && fx4_iw == plane.width && fx4_ih == plane.height && fx4_ow == width && fx4_oh == height
         && fx4_ifmt == plane.pixelFormat && fx4_ofmt == format)
         return fx4_out;
