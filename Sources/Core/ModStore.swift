@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import CryptoKit
 import Foundation
 
 struct InstalledMod: Identifiable, Equatable {
@@ -296,7 +297,7 @@ final class ModStore: ObservableObject {
         } else if lower.contains("gta6master") || lower == "homestead.dll" {
             badges.append(("Rosetta", "orange", "Uses x64 hooks best tested under Rosetta 2."))
         } else if lower == "vicehook.dll" || lower == "vise_core.dll" || lower == "xinput1_4.dll" {
-            badges.append(("ARM64 OK", "green", "Tested with Native ARM64 Wine / CrossArch (with Leonida auto-patches)."))
+            badges.append(("ARM64*", "orange", "Needs rebuilt ARM64 Wine with Leonida unwind patches (otherwise use Rosetta 2)."))
         }
 
         return badges
@@ -1136,6 +1137,34 @@ final class ModStore: ObservableObject {
             if env["BRIDGE_DIR"] == "metal-speaker-trial" {
                 env["BRIDGE_DIR"] = nil
             }
+            // Pre-flight check: verify ARM64 Wine has Leonida's ntdll unwind patches compiled in.
+            // Without rebuilding wine-arm64 after copying patches-wine12/*.patch, CrossArch can fault
+            // at ntdll.dll and abort with IndirectBranchHashMap key != 0 (~7s after start).
+            if !context.isVanilla {
+                let patchState = Self.arm64WinePatchStatus(at: root)
+                if patchState.needsRebuild {
+                    let alert = NSAlert()
+                    alert.alertStyle = .warning
+                    alert.messageText = "ARM64 Wine Missing Unwind Patches"
+                    alert.informativeText = "\(patchState.reason)\n\nLaunching modded CrossArch/ARM64 with an unpatched ntdll.dll can crash ~7 seconds in (ntdll 0xc0000005 / IndirectBranchHashMap key != 0).\n\nSwitch to Rosetta 2 for immediate stability, or rebuild ARM64 Wine to compile the patches in."
+                    alert.addButton(withTitle: "Switch to Rosetta 2")
+                    if patchState.canRebuild {
+                        alert.addButton(withTitle: "Rebuild ARM64 Wine")
+                    }
+                    alert.addButton(withTitle: "Launch Anyway")
+                    let resp = alert.runModal()
+                    if resp == .alertFirstButtonReturn {
+                        ud.set("rosetta", forKey: "perfWineRuntime")
+                        env["WINMAC_WINE_ARM64"] = nil
+                        env["WINMAC_ARM64_TRANSLATOR"] = nil
+                        statusMessage = "Switched CPU Runtime to Rosetta 2 for modded stability."
+                    } else if patchState.canRebuild && resp == .alertSecondButtonReturn {
+                        isLaunching = false
+                        rebuildArm64Wine(at: root)
+                        return
+                    }
+                }
+            }
             // Pre-flight check: warn if any enabled mod is flagged Rosetta-only.
             if !context.isVanilla {
                 let rosettaMods = installedMods
@@ -1641,5 +1670,97 @@ extension ModStore {
             .split(separator: "\n")
             // The launch script has the game path in its arguments but is not the game.
             .contains { $0.contains(exeName) && !$0.contains(".sh ") }
+    }
+
+    /// Checks whether the installed ARM64 Wine build includes the exact current
+    /// `tools/macos/patches-wine12/*.patch` set (matching build-wine-arm64.sh's SHA-256 stamp).
+    nonisolated static func arm64WinePatchStatus(at root: URL) -> (needsRebuild: Bool, canRebuild: Bool, reason: String) {
+        let fm = FileManager.default
+        let w12Dir = root.appendingPathComponent("tools/macos/patches-wine12")
+        let buildScript = root.appendingPathComponent("tools/macos/build-wine-arm64.sh")
+        let localSrc = root.appendingPathComponent("target/wine-arm64-src")
+        let cachedSrc = fm.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Caches/winmac-macos-arm64/target/wine-arm64-src")
+        let srcDir = fm.fileExists(atPath: localSrc.path) ? localSrc : cachedSrc
+        let canRebuild = fm.fileExists(atPath: buildScript.path) && fm.fileExists(atPath: srcDir.path)
+
+        let patchFiles = ((try? fm.contentsOfDirectory(at: w12Dir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "patch" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+
+        let requiredNames = [
+            "wine-ntdll-arm64ec-xstate-bounds.patch",
+            "wine-ntdll-arm64ec-rtliseccode-bounds.patch",
+        ]
+        let names = Set(patchFiles.map(\.lastPathComponent))
+        if !requiredNames.allSatisfy({ names.contains($0) }) {
+            return (true, canRebuild, "Leonida's ARM64EC ntdll unwind patches aren't installed in tools/macos/patches-wine12/ yet.")
+        }
+
+        let stampURL = srcDir.appendingPathComponent(".winmac-patches-sha")
+        guard fm.fileExists(atPath: stampURL.path),
+              let stamp = (try? String(contentsOf: stampURL, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !stamp.isEmpty else {
+            return (true, canRebuild, "No compiled patch stamp found for ARM64 Wine (prebuilt wine-arm64 may lack the ntdll unwind patches).")
+        }
+
+        var hasher = SHA256()
+        for url in patchFiles {
+            if let data = try? Data(contentsOf: url) {
+                hasher.update(data: data)
+            }
+        }
+        let expected = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        if stamp != expected {
+            return (true, canRebuild, "tools/macos/patches-wine12/*.patch changed since ARM64 Wine was last built.")
+        }
+        return (false, canRebuild, "")
+    }
+
+    /// Rebuilds ARM64 Wine (`ntdll.dll` + unwind patches) using WinMac's own `build-wine-arm64.sh`.
+    func rebuildArm64Wine(at root: URL) {
+        let script = root.appendingPathComponent("tools/macos/build-wine-arm64.sh")
+        guard FileManager.default.fileExists(atPath: script.path) else {
+            statusMessage = "Missing tools/macos/build-wine-arm64.sh in WinMac folder."
+            return
+        }
+        guard !isAutoRepatching else { return }
+        isAutoRepatching = true
+        statusMessage = "Rebuilding ARM64 Wine with ntdll unwind patches (this takes a few minutes)…"
+
+        Task.detached(priority: .userInitiated) {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            p.arguments = [script.path]
+            p.currentDirectoryURL = root
+            var env = ProcessInfo.processInfo.environment
+            env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(NSHomeDirectory())/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+            p.environment = env
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            p.standardError = pipe
+            var exitCode: Int32 = -1
+            var tail = ""
+            do {
+                try p.run()
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit()
+                exitCode = p.terminationStatus
+                let out = String(decoding: data, as: UTF8.self)
+                tail = String(out.suffix(160)).trimmingCharacters(in: .whitespacesAndNewlines)
+            } catch {
+                tail = error.localizedDescription
+            }
+            let finalExitCode = exitCode
+            let finalTail = tail
+            await MainActor.run {
+                self.isAutoRepatching = false
+                if finalExitCode == 0 {
+                    self.statusMessage = "ARM64 Wine rebuilt with unwind patches — safe to launch CrossArch."
+                } else {
+                    self.statusMessage = "ARM64 Wine rebuild failed (\(finalExitCode)): \(finalTail)"
+                }
+            }
+        }
     }
 }

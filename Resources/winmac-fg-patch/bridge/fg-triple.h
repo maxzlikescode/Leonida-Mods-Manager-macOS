@@ -92,6 +92,69 @@ static int fg3_on(void)
     return fg3_factor() >= 3;
 }
 
+// Smooth auto-downshift (4x <-> 3x) when base frame times spike on heavy scenes.
+// Enabled by default when FG_FACTOR=4; set WINMAC_METALFX_FG_AUTO=0 to lock 4x.
+static int fg_auto_enabled(void)
+{
+    static int v = -1;
+    if (v < 0) {
+        const char *e = getenv("WINMAC_METALFX_FG_AUTO");
+        v = (e && strcmp(e, "0") == 0) ? 0 : 1;
+    }
+    return v;
+}
+
+static void fg_auto_write_event(int from_f, int to_f, double ema_ms, const char *reason)
+{
+    const char *home = getenv("HOME");
+    if (!home || !home[0]) return;
+    char path[512];
+    snprintf(path, sizeof(path), "%s/Library/Application Support/WinMac/fg_auto_state.json", home);
+    FILE *fp = fopen(path, "w");
+    if (!fp) return;
+    fprintf(fp, "{\"from\":%d,\"to\":%d,\"ema_ms\":%.1f,\"reason\":\"%s\"}\n",
+            from_f, to_f, ema_ms, reason ? reason : "frame time spike");
+    fclose(fp);
+}
+
+static int fg_effective_factor(double ema_dt)
+{
+    int req = fg3_factor();
+    if (req < 4 || !fg_auto_enabled()) return req;
+    static int active = 4;
+    static int bad_run = 0;
+    static int good_run = 0;
+    if (active == 4) {
+        if (ema_dt > 0.052) { // < ~19.2 fps base
+            good_run = 0;
+            if (++bad_run >= 8) {
+                active = 3;
+                bad_run = 0;
+                const double ms = ema_dt * 1000.0;
+                const char *reason = (ms >= 68.0) ? "heavy lag spike" : "frame time spike";
+                fprintf(stderr, "winmac_metal: fg auto: 4x -> 3x (ema_ms=%.1f)\n", ms);
+                fg_auto_write_event(4, 3, ms, reason);
+            }
+        } else {
+            bad_run = 0;
+        }
+    } else {
+        if (ema_dt < 0.041) { // > ~24.4 fps base
+            bad_run = 0;
+            if (++good_run >= 20) {
+                active = 4;
+                good_run = 0;
+                const double ms = ema_dt * 1000.0;
+                fprintf(stderr, "winmac_metal: fg auto: 3x -> 4x (ema_ms=%.1f)\n", ms);
+                fg_auto_write_event(3, 4, ms, "steady frame times");
+            }
+        } else {
+            good_run = 0;
+        }
+    }
+    return active;
+}
+
 static void fg3_give_back(int set)
 {
     os_unfair_lock_lock(&fg3_lock);

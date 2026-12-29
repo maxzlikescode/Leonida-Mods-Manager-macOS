@@ -53,6 +53,7 @@ final class AchievementToast {
     /// Registers a global hotkey (`⌥⌘A` / Option+Command+A) to preview the active platform's
     /// popup over the game window without switching to Leonida Mod Loader.
     func registerTestHotkey() {
+        FGAutoToast.shared.startMonitoring()
         guard !hotKeyHandlerInstalled else { return }
         hotKeyHandlerInstalled = true
 
@@ -425,5 +426,153 @@ private struct XboxToastBanner: View {
                 }
             }
         }
+    }
+}
+
+/// Monitors `~/Library/Application Support/WinMac/fg_auto_state.json` written by `fg-triple.h`
+/// and displays a small, click-through toast when auto FG transitions between 4x and 3x.
+@MainActor
+final class FGAutoToast {
+    static let shared = FGAutoToast()
+
+    private var timer: Timer?
+    private var lastMtime: Date?
+    private var panel: NSPanel?
+    private var dismissWork: DispatchWorkItem?
+    private let stateURL: URL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/WinMac/fg_auto_state.json")
+
+    private init() {}
+
+    func startMonitoring() {
+        guard timer == nil else { return }
+        // Ignore stale events written before this launch.
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: stateURL.path),
+           let mtime = attrs[.modificationDate] as? Date {
+            lastMtime = mtime
+        }
+        timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.checkState()
+            }
+        }
+    }
+
+    private func checkState() {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: stateURL.path),
+              let mtime = attrs[.modificationDate] as? Date else {
+            return
+        }
+        if let prev = lastMtime, mtime <= prev { return }
+        lastMtime = mtime
+
+        guard let data = try? Data(contentsOf: stateURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let to = (json["to"] as? NSNumber)?.intValue,
+              let from = (json["from"] as? NSNumber)?.intValue else {
+            return
+        }
+        let emaMs = (json["ema_ms"] as? NSNumber)?.doubleValue ?? 0
+        let reason = (json["reason"] as? String) ?? "frame time spike"
+        if to == 3 && from == 4 {
+            show(
+                message: "Silently swapping to 3× for some time due to detected \(reason) (\(Int(emaMs.rounded())) ms)",
+                isDownshift: true
+            )
+        } else if to == 4 && from == 3 {
+            show(
+                message: "Back to 4× FG — frame times steady (\(Int(emaMs.rounded())) ms)",
+                isDownshift: false
+            )
+        }
+    }
+
+    func show(message: String, isDownshift: Bool) {
+        dismissWork?.cancel()
+        panel?.orderOut(nil)
+        panel = nil
+
+        let screen = NSScreen.main ?? NSScreen.screens.first
+        let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let maxW = min(max(vf.width * 0.34, 340), 500)
+        let height: CGFloat = 36
+
+        let hosting = NSHostingView(
+            rootView: FGAutoToastPill(message: message, isDownshift: isDownshift, maxWidth: maxW)
+        )
+        hosting.frame = NSRect(x: 0, y: 0, width: maxW, height: height)
+
+        let p = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: maxW, height: height),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.level = .screenSaver
+        p.ignoresMouseEvents = true
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        p.contentView = hosting
+
+        let x = vf.midX - maxW / 2
+        let y = vf.maxY - height - 20
+        p.setFrame(NSRect(x: x, y: y, width: maxW, height: height), display: true)
+        p.alphaValue = 0
+        p.orderFrontRegardless()
+
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.24
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            p.animator().alphaValue = 1
+        }
+
+        self.panel = p
+
+        let work = DispatchWorkItem { [weak self, weak p] in
+            guard let p else { return }
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.30
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+                p.animator().alphaValue = 0
+            }, completionHandler: {
+                Task { @MainActor in
+                    p.orderOut(nil)
+                    if self?.panel === p {
+                        self?.panel = nil
+                    }
+                }
+            })
+        }
+        dismissWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.4, execute: work)
+    }
+}
+
+private struct FGAutoToastPill: View {
+    let message: String
+    let isDownshift: Bool
+    let maxWidth: CGFloat
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Circle()
+                .fill(isDownshift ? Color.orange : Color.green)
+                .frame(width: 6.5, height: 6.5)
+            Text(message)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.92))
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .frame(maxWidth: maxWidth)
+        .background(Capsule(style: .continuous).fill(Color(red: 0.09, green: 0.09, blue: 0.11).opacity(0.90)))
+        .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6))
+        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(maxWidth: maxWidth)
     }
 }

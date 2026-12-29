@@ -1222,7 +1222,7 @@ static BOOL present_mtl4_body_impl(
                             id<MTLTexture> out_c2 = !ramp_2x && set3 >= 0 && settle && !fg_settle_third_failed && !risky && !reset_fg
                                 ? mfx_ensure_private_tex(&out2, &out2_w, &out2_h, &out2_fmt, &out2_usage,
                                                          out_w, out_h, src.pixelFormat, out_u, fg_retain) : nil;
-                            id<MTLTexture> out_c3 = out_c2 && fg3_factor() >= 4
+                            id<MTLTexture> out_c3 = out_c2 && fg_effective_factor(fg_ema_dt) >= 4
                                 ? mfx_ensure_private_tex(&out3, &out3_w, &out3_h, &out3_fmt, &out3_usage,
                                                          out_w, out_h, src.pixelFormat, out_u, fg_retain) : nil;
                             if (out_c2 || out_c3) {
