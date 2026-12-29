@@ -126,6 +126,7 @@ final class AchievementStore: ObservableObject {
     private var modsDirProvider: (() -> URL?)?
     private var lastTelemetryMtime: Date?
     private var lastSaveMtime: Date?
+    private var lastSaveCheckAt: Date = .distantPast
 
     // Ordered smallest / most specific first so overlapping bounding boxes don't swallow smaller regions.
     private static let majorRegions: [(id: String, name: String, minX: Double, maxX: Double, minY: Double, maxY: Double)] = [
@@ -307,7 +308,11 @@ final class AchievementStore: ObservableObject {
     }
 
     func pollTelemetry() {
-        checkForNewAutosave()
+        let now = Date()
+        if now.timeIntervalSince(lastSaveCheckAt) >= 12.0 {
+            lastSaveCheckAt = now
+            checkForNewAutosave()
+        }
         guard let mods = modsDirProvider?() else {
             if liveHookConnected { liveHookConnected = false }
             return

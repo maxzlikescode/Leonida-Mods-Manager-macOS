@@ -1104,7 +1104,7 @@ static BOOL present_mtl4_body_impl(
                     }
                     static int fg_hitch_cooldown = 0;
                     int hitch_skip = fg_hitch_skip_on();
-                    int big_hitch = hitch_skip && ((elapsed_s > prev_ema * 2.0 && elapsed_s > 0.080) || elapsed_s > 0.100);
+                    int big_hitch = hitch_skip && ((elapsed_s > prev_ema * 2.2 && elapsed_s > 0.095) || elapsed_s > 0.120);
                     int ramp_2x = 0;
                     int skip_interp = 0;
                     if (big_hitch) {

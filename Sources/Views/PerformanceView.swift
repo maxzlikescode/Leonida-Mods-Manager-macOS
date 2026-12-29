@@ -174,6 +174,221 @@ struct PerformanceView: View {
         Int(ProcessInfo.processInfo.physicalMemory / 1_073_741_824)
     }()
 
+    private struct HardwareTuneProfile {
+        let label: String
+        let familyLabel: String
+        let summary: String
+        let outputSize: String
+        let renderMode: String
+        let upscaler: String
+        let presentFilter: String
+        let retina: String
+        let frameGen: String
+        let frameGenProject: String
+        let frameGenFactor: String
+        let fgFlowDiv: String
+        let fgProfile: String
+        let frameRate: String
+        let preset16gb: Bool
+        let spillShaders: Bool
+        let metalGovernor: String
+        let texMipDrop: String
+        let crowdDensity: Double
+        let trafficDensity: Double
+        let drawScale: Double
+        let depthOfField: String
+        let hdrXdr: Bool
+    }
+
+    private static var detectedTuneProfile: HardwareTuneProfile {
+        let lower = chipName.lowercased()
+        let isPro = lower.contains("pro")
+        let isMax = lower.contains("max") || lower.contains("ultra")
+        let ram = ramGB
+        let lowRam = ram <= 18
+        let midRam = ram > 18 && ram <= 28
+
+        let family: Int = {
+            if lower.contains("m5") { return 10 }
+            if lower.contains("m4") || lower.contains("m3") { return 9 }
+            if lower.contains("m2") { return 8 }
+            if lower.contains("m1") { return 7 }
+            return 9
+        }()
+
+        let chipTier = isMax ? "Max/Ultra" : (isPro ? "Pro" : "Base")
+        let familyLabel = "Apple Family \(family) · \(chipTier) · \(ram) GB"
+
+        // M5 (Apple family 10): supports motion-projected 3x/4x FG cleanly
+        if family >= 10 {
+            if lowRam {
+                return HardwareTuneProfile(
+                    label: "M5 · 16 GB Tuned",
+                    familyLabel: familyLabel,
+                    summary: "1664×936 · Balanced · 4× FG (Fast flow) · 30 cap · 16 GB preset · Edge guards on",
+                    outputSize: "1664x936",
+                    renderMode: "balanced",
+                    upscaler: "temporal",
+                    presentFilter: "linear",
+                    retina: "0",
+                    frameGen: "1",
+                    frameGenProject: "1",
+                    frameGenFactor: "4",
+                    fgFlowDiv: "default",
+                    fgProfile: "4",
+                    frameRate: "30",
+                    preset16gb: true,
+                    spillShaders: true,
+                    metalGovernor: "1",
+                    texMipDrop: "1",
+                    crowdDensity: 0.2,
+                    trafficDensity: 0.2,
+                    drawScale: 0.5,
+                    depthOfField: "0",
+                    hdrXdr: false
+                )
+            } else {
+                return HardwareTuneProfile(
+                    label: midRam ? "M5 · 24 GB Tuned" : "M5 · 32+ GB Tuned",
+                    familyLabel: familyLabel,
+                    summary: "1920×1080 · Balanced · 4× FG (Fast flow) · 30 cap · Full texture detail",
+                    outputSize: "1920x1080",
+                    renderMode: "balanced",
+                    upscaler: "temporal",
+                    presentFilter: "linear",
+                    retina: "0",
+                    frameGen: "1",
+                    frameGenProject: "1",
+                    frameGenFactor: "4",
+                    fgFlowDiv: "default",
+                    fgProfile: "4",
+                    frameRate: "30",
+                    preset16gb: midRam,
+                    spillShaders: midRam,
+                    metalGovernor: midRam ? "1" : "default",
+                    texMipDrop: "0",
+                    crowdDensity: isMax ? 0.7 : 0.5,
+                    trafficDensity: isMax ? 0.7 : 0.5,
+                    drawScale: isMax ? 1.0 : 0.8,
+                    depthOfField: "default",
+                    hdrXdr: false
+                )
+            }
+        }
+
+        // M3 / M4 (Apple family 9): standard 2x MetalFX FG
+        if family == 9 {
+            if lowRam {
+                return HardwareTuneProfile(
+                    label: "M3/M4 · 16 GB Tuned",
+                    familyLabel: familyLabel,
+                    summary: "1280×720 · Balanced · 2× FG · 30 cap · 16 GB preset · Governor on",
+                    outputSize: "1280x720",
+                    renderMode: "balanced",
+                    upscaler: "temporal",
+                    presentFilter: "linear",
+                    retina: "0",
+                    frameGen: "1",
+                    frameGenProject: "0",
+                    frameGenFactor: "default",
+                    fgFlowDiv: "default",
+                    fgProfile: "",
+                    frameRate: "30",
+                    preset16gb: true,
+                    spillShaders: true,
+                    metalGovernor: "1",
+                    texMipDrop: "1",
+                    crowdDensity: 0.3,
+                    trafficDensity: 0.3,
+                    drawScale: 0.6,
+                    depthOfField: "0",
+                    hdrXdr: false
+                )
+            } else {
+                return HardwareTuneProfile(
+                    label: isMax ? "M3/M4 Max · Tuned" : "M3/M4 · 24+ GB Tuned",
+                    familyLabel: familyLabel,
+                    summary: "\(isMax ? "1920×1080" : "1664×936") · Balanced · 2× FG · 30 cap · Full texture detail",
+                    outputSize: isMax ? "1920x1080" : "1664x936",
+                    renderMode: "balanced",
+                    upscaler: "temporal",
+                    presentFilter: "linear",
+                    retina: "0",
+                    frameGen: "1",
+                    frameGenProject: "0",
+                    frameGenFactor: "default",
+                    fgFlowDiv: "default",
+                    fgProfile: "",
+                    frameRate: "30",
+                    preset16gb: midRam,
+                    spillShaders: midRam,
+                    metalGovernor: midRam ? "1" : "default",
+                    texMipDrop: "0",
+                    crowdDensity: isMax ? 0.7 : 0.5,
+                    trafficDensity: isMax ? 0.7 : 0.5,
+                    drawScale: isMax ? 0.9 : 0.75,
+                    depthOfField: "default",
+                    hdrXdr: false
+                )
+            }
+        }
+
+        // M1 / M2 (Apple families 7–8): prioritize stability and memory headroom
+        let useHigherRes = !lowRam && (family >= 8 && (isPro || isMax))
+        return HardwareTuneProfile(
+            label: family == 8 ? "M2 · Tuned" : "M1 · Tuned",
+            familyLabel: familyLabel,
+            summary: "\(useHigherRes ? "1664×936" : "1280×720") · Balanced · 2× FG · 30 cap · Memory safe",
+            outputSize: useHigherRes ? "1664x936" : "1280x720",
+            renderMode: "balanced",
+            upscaler: "temporal",
+            presentFilter: "linear",
+            retina: "0",
+            frameGen: "1",
+            frameGenProject: "0",
+            frameGenFactor: "default",
+            fgFlowDiv: "default",
+            fgProfile: "",
+            frameRate: "30",
+            preset16gb: lowRam || midRam,
+            spillShaders: true,
+            metalGovernor: "1",
+            texMipDrop: lowRam ? "1" : "0",
+            crowdDensity: lowRam ? 0.25 : 0.45,
+            trafficDensity: lowRam ? 0.25 : 0.45,
+            drawScale: lowRam ? 0.5 : 0.65,
+            depthOfField: "0",
+            hdrXdr: false
+        )
+    }
+
+    private func applyHardwareAutoTune() {
+        let p = Self.detectedTuneProfile
+        withAnimation(.easeOut(duration: 0.16)) {
+            outputSize = p.outputSize
+            renderMode = p.renderMode
+            upscaler = p.upscaler
+            presentFilter = p.presentFilter
+            retina = p.retina
+            frameGen = p.frameGen
+            frameGenProject = p.frameGenProject
+            frameGenFactor = p.frameGenFactor
+            fgFlowDiv = p.fgFlowDiv
+            fgProfile = p.fgProfile
+            frameRate = p.frameRate
+            preset16gb = p.preset16gb
+            spillShaders = p.spillShaders
+            metalGovernor = p.metalGovernor
+            texMipDrop = p.texMipDrop
+            crowdDensity = p.crowdDensity
+            trafficDensity = p.trafficDensity
+            drawScale = p.drawScale
+            depthOfField = p.depthOfField
+            hdrXdr = p.hdrXdr
+        }
+        showStatus("Applied \(p.label) profile for \(Self.chipName) (\(Self.ramGB) GB).", warning: false)
+    }
+
     private static let patchGroups: [PatchGroup] = [
         PatchGroup(
             id: "memory",
@@ -750,6 +965,32 @@ struct PerformanceView: View {
             }
             .padding(.horizontal, 2)
 
+            // Hardware Auto-Tuner
+            let tune = Self.detectedTuneProfile
+            SectionSurface(title: "Hardware Auto-Tuner", systemImage: "cpu") {
+                HStack(alignment: .center, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(Self.chipName)
+                                .font(.subheadline.weight(.semibold))
+                            StatusBadge(text: tune.familyLabel, color: Theme.accent)
+                        }
+                        Text(tune.summary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 10)
+                    Button {
+                        applyHardwareAutoTune()
+                    } label: {
+                        Label("Auto-Tune for This Mac", systemImage: "wand.and.stars")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.accent)
+                    .controlSize(.small)
+                }
+            }
+
             sectionCard(title: "Essentials", systemImage: "gauge.with.dots.needle.67percent") {
                 VStack(spacing: 12) {
                     pickerRow(
@@ -841,7 +1082,7 @@ struct PerformanceView: View {
                             let target = pendingFgProfileFactor ?? "4"
                             frameGen = "1"
                             frameGenProject = "1"
-                            fgFlowDiv = (target == "4") ? "2" : "default"
+                            fgFlowDiv = "default"
                             presentFilter = "linear"
                             retina = "0"
                             frameRate = "30"
@@ -854,7 +1095,7 @@ struct PerformanceView: View {
                         }
                     } message: {
                         let target = pendingFgProfileFactor ?? "4"
-                        Text("Optional recommended tuning for \(target)× Frame Generation: Motion Projection On, Present Filter Linear, Retina Off, 30 FPS Cap, Flow Quality \(target == "4" ? "Crisp (2)" : "Fast (4)"), Hitch Skip On, and 0.3 sharpening. Switching back to 2× clears this profile.")
+                        Text("Optional recommended tuning for \(target)× Frame Generation: Motion Projection On, Present Filter Linear, Retina Off, 30 FPS Cap, Flow Quality Fast (4), Hitch Skip On, and 0.3 sharpening. Switching back to 2× clears this profile.")
                     }
                     Divider().opacity(0.6)
                     pickerRow(
