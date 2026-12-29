@@ -652,6 +652,15 @@ html.boot-unblur header {
 
 /* ---------- 13. Footer & Card Subtle Polish ---------- */
 /* ---------- Live Release Logs Tab ---------- */
+.rel-top-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
 #release-list {
   display: flex;
   flex-direction: column;
@@ -659,20 +668,37 @@ html.boot-unblur header {
   margin-top: 8px;
 }
 
+@keyframes relCardIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 .rel-card {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: rgba(16, 8, 30, 0.72);
   overflow: hidden;
-  transition: border-color 0.2s var(--ease);
+  transition: border-color 0.22s var(--ease), transform 0.22s var(--ease), background 0.22s var(--ease);
+}
+
+.tab-page.active .rel-card {
+  animation: relCardIn 0.48s var(--ease) both;
 }
 
 .rel-card:hover {
   border-color: var(--line-strong);
+  transform: translate3d(0, -1px, 0);
 }
 
 .rel-card.open {
-  border-color: rgba(45, 226, 230, 0.42);
+  border-color: rgba(45, 226, 230, 0.44);
+  background: rgba(20, 10, 38, 0.84);
 }
 
 .rel-card.rel-hidden {
@@ -738,7 +764,7 @@ html.boot-unblur header {
 .rel-chev {
   font-size: 14px;
   color: var(--muted);
-  transition: transform 0.22s var(--ease);
+  transition: transform 0.28s var(--ease), color 0.2s var(--ease);
 }
 
 .rel-card.open .rel-chev {
@@ -746,17 +772,28 @@ html.boot-unblur header {
   color: var(--aqua);
 }
 
+.rel-body-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.34s var(--ease), opacity 0.26s var(--ease);
+}
+
+.rel-card.open .rel-body-wrap {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.rel-body-inner {
+  overflow: hidden;
+}
+
 .rel-body {
-  display: none;
   padding: 4px 20px 20px;
   border-top: 1px solid rgba(255, 196, 224, 0.09);
   font-size: 13.5px;
   line-height: 1.7;
   color: var(--muted);
-}
-
-.rel-card.open .rel-body {
-  display: block;
 }
 
 .rel-body h3,
@@ -794,6 +831,7 @@ html.boot-unblur header {
   margin-top: 14px;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
 }
 
@@ -804,6 +842,92 @@ html.boot-unblur header {
   border-radius: 10px;
   color: var(--dim);
   font-size: 13.5px;
+}
+
+/* ---------- Release Logs Prompt (shown on Overview) ---------- */
+#rel-prompt {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 1500;
+  max-width: 340px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 156, 89, 0.34);
+  background: rgba(18, 9, 34, 0.96);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.55);
+  color: var(--ink);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(0, 20px, 0) scale(0.97);
+  transition: opacity 0.34s var(--ease), transform 0.4s var(--ease);
+}
+
+#rel-prompt.show {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.rel-prompt-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.rel-prompt-top strong {
+  display: block;
+  font-family: "Syne", sans-serif;
+  font-size: 13.5px;
+  color: var(--ink);
+  margin-bottom: 2px;
+}
+
+.rel-prompt-top span {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.rel-prompt-close {
+  border: none;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+  transition: background 0.18s var(--ease), color 0.18s var(--ease);
+}
+
+.rel-prompt-close:hover {
+  background: rgba(255, 79, 139, 0.25);
+  color: #fff;
+}
+
+.rel-prompt-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rel-prompt-actions .btn {
+  padding: 7px 14px;
+  font-size: 11px;
+}
+
+@media (max-width: 600px) {
+  #rel-prompt {
+    left: 16px;
+    right: 16px;
+    bottom: 16px;
+    max-width: none;
+  }
 }
 
 footer {

@@ -462,19 +462,28 @@
         const dt = r.published_at ? new Date(r.published_at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
         const card = document.createElement("article");
         card.className = "rel-card" + (idx === 0 ? " open" : "");
+        card.style.animationDelay = Math.min(idx * 55, 440) + "ms";
         const tag = escapeHtml(r.tag_name || "");
         const title = escapeHtml(r.name || r.tag_name || "Release");
         const url = escapeHtml(r.html_url || "https://github.com/maxzlikescode/Leonida-Mods-Manager-macOS/releases");
+        const assetUrl = escapeHtml((r.assets && r.assets[0] && r.assets[0].browser_download_url) || url);
         const badgeCls = idx === 0 ? "rel-tag latest" : "rel-tag";
+        if (idx === 0) {
+          const topDl = document.getElementById("rel-download-latest");
+          if (topDl) topDl.href = assetUrl;
+        }
+        const dlBtn = idx === 0
+          ? '<a class="btn btn-solid" style="padding:7px 14px; font-size:11px;" href="' + assetUrl + '" target="_blank" rel="noopener">Download ' + tag + ' ↓</a>'
+          : '<a class="polish-chip" href="' + assetUrl + '" target="_blank" rel="noopener">Download ↓</a>';
         card.innerHTML =
           '<button type="button" class="rel-head" aria-expanded="' + (idx === 0 ? "true" : "false") + '">' +
           '<div class="rel-head-left"><span class="' + badgeCls + '">' + tag + (idx === 0 ? " · LATEST" : "") + '</span><span class="rel-title">' + title + '</span></div>' +
           '<div class="rel-meta"><span>' + escapeHtml(dt) + '</span><span>' + dl.toLocaleString() + ' dl</span><span class="rel-chev">▾</span></div>' +
           '</button>' +
-          '<div class="rel-body">' +
+          '<div class="rel-body-wrap"><div class="rel-body-inner"><div class="rel-body">' +
           renderReleaseNotes(r.body) +
-          '<div class="rel-foot"><a class="polish-chip active" href="' + url + '" target="_blank" rel="noopener">View on GitHub ↗</a></div>' +
-          '</div>';
+          '<div class="rel-foot">' + dlBtn + '<a class="polish-chip active" href="' + url + '" target="_blank" rel="noopener">View on GitHub ↗</a></div>' +
+          '</div></div></div>';
         const head = card.querySelector(".rel-head");
         head.addEventListener("click", () => {
           const open = card.classList.toggle("open");
@@ -483,6 +492,9 @@
         list.appendChild(card);
         cards.push(card);
       });
+
+      // Keep Overview as the landing page, and show a subtle prompt asking to check the latest logs.
+      initLatestLogsPrompt(rels[0]);
 
       if (search) search.addEventListener("input", applySearch);
       document.getElementById("rel-expand-all")?.addEventListener("click", () => {
@@ -498,6 +510,48 @@
       list.innerHTML = '<div class="rel-empty">Could not reach GitHub API right now — <a href="https://github.com/maxzlikescode/Leonida-Mods-Manager-macOS/releases" target="_blank" rel="noopener" style="color:var(--aqua);">view releases directly on GitHub ↗</a>.</div>';
       if (countEl) countEl.textContent = "—";
     }
+  }
+
+  function initLatestLogsPrompt(latest) {
+    const ov = document.getElementById("tab-overview");
+    if (!ov || !ov.classList.contains("active")) return;
+    if (sessionStorage.getItem("leonida-rel-prompt-dismissed") === "1") return;
+    if (document.getElementById("rel-prompt")) return;
+
+    const tag = (latest && latest.tag_name) || "v2.9";
+    const prompt = document.createElement("div");
+    prompt.id = "rel-prompt";
+    prompt.setAttribute("role", "dialog");
+    prompt.setAttribute("aria-label", "Latest release logs prompt");
+    prompt.innerHTML =
+      '<div class="rel-prompt-top">' +
+      '<div><strong>' + escapeHtml(tag) + ' is out</strong><span>Would you like to check the latest release logs?</span></div>' +
+      '<button type="button" class="rel-prompt-close" aria-label="Dismiss">×</button>' +
+      '</div>' +
+      '<div class="rel-prompt-actions">' +
+      '<button type="button" class="btn btn-solid" id="rel-prompt-view">View Logs →</button>' +
+      '<button type="button" class="btn btn-outline" id="rel-prompt-later">Later</button>' +
+      '</div>';
+    document.body.appendChild(prompt);
+
+    const hide = () => {
+      prompt.classList.remove("show");
+      sessionStorage.setItem("leonida-rel-prompt-dismissed", "1");
+    };
+
+    prompt.querySelector(".rel-prompt-close").addEventListener("click", hide);
+    prompt.querySelector("#rel-prompt-later").addEventListener("click", hide);
+    prompt.querySelector("#rel-prompt-view").addEventListener("click", () => {
+      hide();
+      const tabBtn = document.querySelector('.nav-tab[data-tab="releases"]');
+      if (tabBtn) tabBtn.click();
+    });
+
+    setTimeout(() => {
+      if (ov.classList.contains("active") && sessionStorage.getItem("leonida-rel-prompt-dismissed") !== "1") {
+        prompt.classList.add("show");
+      }
+    }, 1750);
   }
 
   /* ---------- Boot ---------- */
