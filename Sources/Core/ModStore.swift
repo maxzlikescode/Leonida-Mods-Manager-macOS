@@ -749,12 +749,16 @@ final class ModStore: ObservableObject {
             !fm.fileExists(atPath: w12Dir.appendingPathComponent("wine-ntdll-arm64ec-xstate-bounds.patch").path)
             || !fm.fileExists(atPath: w12Dir.appendingPathComponent("wine-ntdll-arm64ec-rtliseccode-bounds.patch").path)
         )
+        let fgTriplePath = root.appendingPathComponent("tools/metal/bridge/fg-triple.h")
+        let missingFgPatch = !mbText.contains("#include \"fg-triple.h\"")
+            || !fm.fileExists(atPath: fgTriplePath.path)
         let needsPatch = !mbText.contains("mod_nui_call,")
             || !modsText.contains("start_sixm_copy_watcher")
             || !libText.contains("pub mod nui_stage;")
             || !giText.contains("WINMAC_NO_F7_FP")
             || !runText.contains("wipe the DOS/PE header before freeing")
             || missingArm64Patches
+            || missingFgPatch
         guard needsPatch else { return }
         guard !isAutoRepatching else { return }
         isAutoRepatching = true
@@ -781,7 +785,7 @@ final class ModStore: ObservableObject {
                     return (-1, error.localizedDescription)
                 }
             }
-            let (s1, o1) = run("/usr/bin/python3", [script.path, root.path, "--features", "nui,mod_filter,pause_menu,no_f7_fp,ghost_pe_wipe,arm64ec_unwind"])
+            let (s1, o1) = run("/usr/bin/python3", [script.path, root.path, "--features", "nui,mod_filter,pause_menu,no_f7_fp,ghost_pe_wipe,arm64ec_unwind,fg_factor"])
             guard s1 == 0 else {
                 await MainActor.run {
                     self.isAutoRepatching = false
@@ -962,6 +966,7 @@ final class ModStore: ObservableObject {
             // Keep multi-frame generation smoother & lighter on 16 GB Macs.
             if env["WINMAC_METALFX_FG_FLOW_DIV"] == nil { env["WINMAC_METALFX_FG_FLOW_DIV"] = "4" }
             if env["WINMAC_METALFX_FG_HITCH_SKIP"] == nil { env["WINMAC_METALFX_FG_HITCH_SKIP"] = "1" }
+            if env["WINMAC_METALFX_SHARPNESS"] == nil { env["WINMAC_METALFX_SHARPNESS"] = "0.3" }
         }
         // Inherit WinMac.app's preset by default; only override WINMAC_SET=16gb when explicitly enabled in Leonida.
         if ud.object(forKey: "perf16gbPreset") != nil {

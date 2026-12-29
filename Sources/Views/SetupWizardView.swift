@@ -246,7 +246,7 @@ struct SetupWizardView: View {
             if !silent { patchMessage = "Bundled patch files are missing." }
             return
         }
-        var features: [String] = ["nui", "mod_filter", "pause_menu", "ghost_pe_wipe", "arm64ec_unwind"]
+        var features: [String] = ["nui", "mod_filter", "pause_menu", "ghost_pe_wipe", "arm64ec_unwind", "fg_factor"]
         if patchNoF7FP { features.append("no_f7_fp") }
 
         patching = true
@@ -289,13 +289,18 @@ struct SetupWizardView: View {
                 let tail = o1.components(separatedBy: "\n").suffix(4).joined(separator: " ")
                 throw FasterMP.Failure("Patch failed: \(tail.isEmpty ? "Unknown error" : tail)")
             }
-            if features.contains("nui") || features.contains("pause_menu") {
+            if features.contains("nui") || features.contains("pause_menu") || features.contains("fg_factor") {
                 let mingw = FileManager.default.fileExists(atPath: "/opt/homebrew/bin/x86_64-w64-mingw32-gcc")
                     ? "/opt/homebrew/bin/x86_64-w64-mingw32-gcc" : "/usr/local/bin/x86_64-w64-mingw32-gcc"
                 let (s2, o2) = try run("/bin/sh", ["tools/macos/metal-bridge.sh", "target/metal", mingw])
                 guard s2 == 0 else {
                     let tail = o2.components(separatedBy: "\n").suffix(4).joined(separator: " ")
                     throw FasterMP.Failure("Patch failed (Metal bridge): \(tail.isEmpty ? "Build error" : tail)")
+                }
+                let arm64cc = root.appendingPathComponent("target/llvm-mingw/bin/arm64ec-w64-mingw32-clang").path
+                if FileManager.default.isExecutableFile(atPath: arm64cc) {
+                    _ = try? run("/bin/sh", ["tools/macos/metal-bridge.sh", "target/metal-arm64", arm64cc])
+                    _ = try? run("/usr/bin/env", ["WINMAC_BRIDGE_ARCH=arm64", "/bin/sh", "tools/macos/metal-bridge.sh", "target/metal-arm64", arm64cc])
                 }
             }
             let (s3, o3) = try run("/usr/bin/env", ["cargo", "build", "--release", "-p", "winmac", "--target", "x86_64-pc-windows-gnullvm"])
@@ -304,9 +309,10 @@ struct SetupWizardView: View {
                 throw FasterMP.Failure("Patch failed (WinMac build): \(tail.isEmpty ? "Build error" : tail)")
             }
             let built = root.appendingPathComponent("target/x86_64-pc-windows-gnullvm/release/winmac.exe")
-            let engineCopy = root.appendingPathComponent("target/engine/x86_64-pc-windows-gnullvm/release/winmac.exe")
-            if FileManager.default.fileExists(atPath: built.path),
-               FileManager.default.fileExists(atPath: engineCopy.path) {
+            let engineDir = root.appendingPathComponent("target/engine/x86_64-pc-windows-gnullvm/release", isDirectory: true)
+            let engineCopy = engineDir.appendingPathComponent("winmac.exe")
+            if FileManager.default.fileExists(atPath: built.path) {
+                try? FileManager.default.createDirectory(at: engineDir, withIntermediateDirectories: true)
                 try? FileManager.default.removeItem(at: engineCopy)
                 try? FileManager.default.copyItem(at: built, to: engineCopy)
             }

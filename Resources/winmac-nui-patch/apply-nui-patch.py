@@ -758,6 +758,97 @@ def rollback_targets(root: Path) -> int:
     return 0
 
 
+def patch_fg_factor(root: Path, here: Path, dry_run: bool, changed: list[str]) -> None:
+    fg_src = here.parent / "winmac-fg-patch"
+    if not fg_src.is_dir():
+        return
+    # 1. Sync bundled 3x / 4x FG bridge headers.
+    file_map = [
+        ("bridge/fg-triple-clock.h", "tools/metal/bridge/fg-triple-clock.h"),
+        ("bridge/fg-triple.h", "tools/metal/bridge/fg-triple.h"),
+        ("bridge/fg-settle-source.h", "tools/metal/bridge/fg-settle-source.h"),
+        ("bridge/fg-settle.h", "tools/metal/bridge/fg-settle.h"),
+        ("bridge/fg-overlay.h", "tools/metal/bridge/fg-overlay.h"),
+        ("bridge/mtl4-fx.h", "tools/metal/bridge/mtl4-fx.h"),
+        ("bridge/command-errors.h", "tools/metal/bridge/command-errors.h"),
+        ("fg-projection/projected.h", "tools/metal/fg-projection/projected.h"),
+    ]
+    for rel_src, rel_dst in file_map:
+        src = fg_src / rel_src
+        dst = root / rel_dst
+        if not src.is_file():
+            continue
+        if dst.is_file() and dst.read_bytes() == src.read_bytes():
+            continue
+        if not dry_run:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(src.read_bytes())
+        changed.append(rel_dst)
+
+    # 2. Wire fg-triple.h into tools/macos/metal-bridge.sh if not already present.
+    mb = root / "tools/macos/metal-bridge.sh"
+    if not mb.is_file():
+        return
+    text = mb.read_text(encoding="utf-8")
+    if '#include "fg-triple.h"' in text:
+        return
+
+    repls = [
+        (
+            "static void mfx_prewarm(void);\n",
+            'static void mfx_prewarm(void);\n#include "fg-triple.h"\n#include "command-errors.h"\n',
+        ),
+        (
+            "        u64 before_fg = pace_on() ? now_ns() : 0;\n"
+            "        id<CAMetalDrawable> drawable_interp = want_fg ? [layer nextDrawable] : nil;\n"
+            "        u64 before_real = before_fg && want_fg ? now_ns() : before_fg;\n"
+            "        id<CAMetalDrawable> drawable = [layer nextDrawable];\n",
+            "        u64 before_fg = pace_on() ? now_ns() : 0;\n"
+            "        BOOL triple = fg3_on() && mfx_fg_enabled && mfx_fg_ok && mfx_fg_mtl4_ok && a->texture && fg_project_enabled && fg_settle_mode() == 1\n"
+            "            && mtl4_cmd_active() && mtl4_fx_enabled() && !replay_request(a->frame) && !frame_levels_on();\n"
+            "        if (!triple) fg3_drain();\n"
+            "        int set3 = triple ? fg3_take() : -1;\n"
+            "        if (triple && set3 < 0) { triple = NO; fg3_drain(); }\n"
+            "        id<CAMetalDrawable> drawable_interp = want_fg && !triple ? [layer nextDrawable] : nil;\n"
+            "        u64 before_real = before_fg && want_fg ? now_ns() : before_fg;\n"
+            "        id<CAMetalDrawable> drawable = triple ? nil : [layer nextDrawable];\n",
+        ),
+        (
+            "        if (!drawable) {\n",
+            "        if (!drawable && set3 < 0) {\n",
+        ),
+        (
+            "        id<MTLTexture> target = drawable.texture;\n",
+            "        id<MTLTexture> target = set3 >= 0 ? fg3_sets[set3].tex[3] : drawable.texture;\n",
+        ),
+        (
+            "        pthread_mutex_lock(&submit_lock);\n",
+            "        pthread_mutex_lock(&submit_lock);\n"
+            "        if (set3 >= 0) {\n"
+            "            fg3_now = set3;\n"
+            "            fg3_sent = NO;\n"
+            "            BOOL done = present_mtl4_body(a, nil, nil, target, fit, viewport, pipeline, start, before_fg, before_real, real_ns);\n"
+            "            fg3_now = -1;\n"
+            "            if (!fg3_sent) { fg3_written(fg3_sets[set3].writes, NO); fg3_give_up(set3); }\n"
+            "            if (!done) {\n"
+            "                pthread_mutex_unlock(&submit_lock);\n"
+            "                a->cpu_ns = now_ns() - start;\n"
+            "            }\n"
+            "            return 0;\n"
+            "        }\n",
+        ),
+    ]
+    new_text = text
+    for old, new in repls:
+        if old not in new_text:
+            print(f"note: skipping metal-bridge.sh fg_factor hunk (anchor not found for current WinMac version)", file=sys.stderr)
+            return
+        new_text = new_text.replace(old, new, 1)
+    if not dry_run:
+        mb.write_text(new_text, encoding="utf-8")
+    changed.append("tools/macos/metal-bridge.sh (fg_factor)")
+
+
 def run_patches(root: Path, here: Path, features: set[str], dry_run: bool, changed: list[str]) -> None:
     if ("nui" in features) or ("pause_menu" in features):
         patch_bridge_and_nui(root, here, features, dry_run, changed)
@@ -769,6 +860,8 @@ def run_patches(root: Path, here: Path, features: set[str], dry_run: bool, chang
         patch_ghost_pe_wipe(root, dry_run, changed)
     if "arm64ec_unwind" in features:
         patch_arm64ec_unwind(root, here, dry_run, changed)
+    if "fg_factor" in features:
+        patch_fg_factor(root, here, dry_run, changed)
 
 
 def main() -> int:
