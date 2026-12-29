@@ -1,0 +1,1967 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Leonida Mod Manager — Built for WinMac</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@300;400;500;600&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="polish.css" />
+  <style>
+    :root {
+      --bg: #11081f;
+      --surface: rgba(255, 255, 255, 0.04);
+      --line: rgba(255, 196, 224, 0.14);
+      --line-strong: rgba(255, 196, 224, 0.32);
+      --ink: #fff6f2;
+      --muted: rgba(255, 236, 228, 0.72);
+      --dim: rgba(255, 214, 228, 0.48);
+      --rose: #ff4f8b;
+      --sunset: #ff9c59;
+      --gold: #ffd166;
+      --aqua: #2de2e6;
+      --violet: #9b5cff;
+      --ease: cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; background: var(--bg); color: var(--ink); }
+    body {
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #120822;
+      color: var(--ink);
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }
+    /* Live color-shifting Vice City ambient backdrop (pure GPU transform + opacity, zero filter repaint) */
+    .live-bg {
+      position: fixed; inset: -14%; z-index: 0; pointer-events: none;
+      background:
+        radial-gradient(ellipse 55% 48% at 18% 18%, rgba(255, 79, 139, 0.34), transparent 62%),
+        radial-gradient(ellipse 52% 46% at 84% 22%, rgba(45, 226, 230, 0.28), transparent 62%),
+        radial-gradient(ellipse 56% 48% at 24% 78%, rgba(255, 156, 89, 0.26), transparent 64%),
+        radial-gradient(ellipse 54% 50% at 80% 76%, rgba(155, 92, 255, 0.32), transparent 64%),
+        linear-gradient(180deg, #160928 0%, #240c36 45%, #120a28 100%);
+      animation: viceShift 22s ease-in-out infinite alternate;
+      will-change: transform;
+      contain: strict;
+    }
+    .live-bg::after {
+      content: ""; position: absolute; inset: 0; pointer-events: none;
+      background:
+        radial-gradient(ellipse 52% 46% at 76% 18%, rgba(255, 79, 139, 0.28), transparent 62%),
+        radial-gradient(ellipse 56% 48% at 22% 70%, rgba(45, 226, 230, 0.24), transparent 62%),
+        radial-gradient(ellipse 50% 48% at 52% 84%, rgba(255, 156, 89, 0.22), transparent 62%);
+      opacity: 0;
+      animation: viceFade 16s ease-in-out infinite alternate;
+      will-change: opacity;
+    }
+    @keyframes viceShift {
+      0%   { transform: translate3d(-1.5%, -1%, 0); }
+      50%  { transform: translate3d(1.5%, 1%, 0); }
+      100% { transform: translate3d(-1%, 1.5%, 0); }
+    }
+    @keyframes viceFade {
+      0%   { opacity: 0; }
+      100% { opacity: 0.92; }
+    }
+    /* Tactile click ripple */
+    .ripple {
+      position: absolute; border-radius: 50%; pointer-events: none;
+      transform: scale(0); opacity: 0.55;
+      background: radial-gradient(circle, rgba(255,255,255,0.7), rgba(45,226,230,0.25) 60%, transparent 72%);
+      animation: rippleOut 0.6s var(--ease) forwards;
+    }
+    @keyframes rippleOut {
+      to { transform: scale(4); opacity: 0; }
+    }
+    button:active, .btn:active { transform: scale(0.965) !important; transition-duration: 0.08s !important; }
+    /* Setup progress bar & interactive checklist */
+    .setup-progress-wrap {
+      margin: 24px 0 32px;
+    }
+    .setup-progress-head {
+      display: flex; justify-content: space-between; font-size: 11.5px;
+      letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px;
+    }
+    .setup-progress-track {
+      height: 4px; width: 100%; border-radius: 999px; background: rgba(255,255,255,0.09); overflow: hidden;
+    }
+    .setup-progress-fill {
+      height: 100%; width: 0%; border-radius: 999px;
+      background: linear-gradient(90deg, var(--rose), var(--sunset), var(--aqua));
+      transition: width 0.5s var(--ease);
+    }
+    .check-row {
+      display: flex; align-items: center; gap: 12px; padding: 13px 0;
+      border-bottom: 1px solid var(--line); cursor: pointer;
+      transition: padding-left 0.25s var(--ease), color 0.2s;
+    }
+    .check-row:hover { padding-left: 8px; }
+    .check-box {
+      width: 18px; height: 18px; border-radius: 4px; flex-shrink: 0;
+      border: 1.5px solid var(--line-strong); display: grid; place-items: center;
+      font-size: 11px; color: #160924; transition: all 0.25s var(--ease);
+    }
+    .check-row.done .check-box {
+      background: linear-gradient(135deg, var(--rose), var(--aqua));
+      border-color: transparent; transform: scale(1.08);
+    }
+    .check-row.done span { color: var(--dim); text-decoration: line-through; }
+    body.locked { overflow: hidden; height: 100vh; }
+
+    /* Subtle film grain */
+    body::before {
+      content: ""; position: fixed; inset: 0; z-index: 2; pointer-events: none; opacity: 0.028;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    }
+
+    /* Scroll progress hairline */
+    #progress-bar {
+      position: fixed; top: 0; left: 0; height: 2px; width: 100%; z-index: 200;
+      transform-origin: left center; transform: scaleX(0);
+      background: linear-gradient(90deg, var(--rose), var(--sunset), var(--gold), var(--aqua));
+      pointer-events: none;
+    }
+
+    /* ============ WELCOME GATE ============ */
+    #welcome {
+      position: fixed; inset: 0; z-index: 1000;
+      display: flex; flex-direction: column; justify-content: space-between;
+      padding: clamp(28px, 5vw, 56px);
+      background:
+        linear-gradient(180deg, rgba(22,9,40,0.44) 0%, rgba(22,9,40,0.20) 46%, rgba(14,10,32,0.88) 100%),
+        url("banner-v2.jpg") center / cover no-repeat;
+      transition: transform 0.95s var(--ease), opacity 0.8s var(--ease);
+    }
+    #welcome.hide { opacity: 0; transform: translateY(-6%) scale(1.03); pointer-events: none; }
+    .w-top {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: rgba(255,255,255,0.84);
+      animation: fadeDown 0.8s var(--ease) both;
+    }
+    .w-bottom { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; flex-wrap: wrap; }
+    .w-headline {
+      font-family: "Syne", sans-serif;
+      font-size: clamp(2.8rem, 7.5vw, 6.2rem);
+      font-weight: 700; line-height: 0.94; letter-spacing: -0.04em;
+      animation: riseIn 0.95s var(--ease) 0.08s both;
+    }
+    .w-headline em { font-family: "Instrument Serif", serif; font-style: italic; font-weight: 400; color: #ffd5c2; }
+    .w-enter {
+      position: relative; overflow: hidden;
+      display: inline-flex; align-items: center; gap: 14px;
+      padding: 18px 34px; border: none; border-radius: 2px;
+      background: linear-gradient(125deg, var(--rose), var(--sunset) 58%, var(--gold));
+      color: #160924; font-size: 14px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+      cursor: pointer; box-shadow: 0 14px 38px rgba(255, 79, 139, 0.45);
+      animation: riseIn 0.95s var(--ease) 0.18s both;
+      transition: filter 0.3s var(--ease), transform 0.3s var(--ease), box-shadow 0.3s var(--ease);
+    }
+    .w-enter .arrow { transition: transform 0.3s var(--ease); }
+    .w-enter:hover { filter: brightness(1.08); transform: translateY(-3px); box-shadow: 0 22px 48px rgba(45, 226, 230, 0.38); }
+    .w-enter:hover .arrow { transform: translateX(6px); }
+
+    @keyframes fadeDown { from { opacity: 0; transform: translateY(-14px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes riseIn { from { opacity: 0; transform: translateY(28px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* ============ NAV ============ */
+    header {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 18px clamp(24px, 5vw, 60px);
+      background: rgba(17, 8, 31, 0.82);
+      border-bottom: 1px solid rgba(255, 196, 224, 0.08);
+      backdrop-filter: blur(8px);
+      opacity: 0; transform: translateY(-10px);
+      transition: opacity 0.6s var(--ease) 0.2s, transform 0.6s var(--ease) 0.2s, padding 0.35s var(--ease), background 0.35s, border-color 0.35s;
+    }
+    header.scrolled {
+      padding-top: 12px; padding-bottom: 12px;
+      background: rgba(12, 6, 24, 0.78);
+      border-bottom-color: rgba(255, 196, 224, 0.14);
+    }
+    /* Right-side scroll section dots */
+    #slide-dots {
+      position: fixed; right: 20px; top: 50%; transform: translateY(-50%);
+      z-index: 90; display: flex; flex-direction: column; gap: 10px;
+      opacity: 0; pointer-events: none; transition: opacity 0.4s var(--ease);
+    }
+    body.entered #slide-dots.visible { opacity: 1; pointer-events: auto; }
+    #slide-dots button {
+      width: 7px; height: 7px; border-radius: 50%; border: none; padding: 0;
+      background: rgba(255, 255, 255, 0.25); cursor: pointer;
+      transition: transform 0.28s var(--ease), background 0.28s, box-shadow 0.28s;
+    }
+    #slide-dots button:hover { background: var(--sunset); transform: scale(1.35); }
+    #slide-dots button.active {
+      background: var(--aqua); transform: scale(1.45);
+      box-shadow: 0 0 10px rgba(45, 226, 230, 0.75);
+    }
+    /* Back-to-top button */
+    #to-top {
+      position: fixed; right: 24px; bottom: 24px; z-index: 90;
+      width: 38px; height: 38px; border-radius: 50%;
+      border: 1px solid var(--line-strong); background: rgba(17,8,31,0.92);
+      color: var(--ink); font-size: 15px;
+      cursor: pointer; opacity: 0; transform: translateY(10px); pointer-events: none;
+      transition: all 0.32s var(--ease);
+    }
+    #to-top.show { opacity: 1; transform: translateY(0); pointer-events: auto; }
+    #to-top:hover { border-color: var(--aqua); color: var(--aqua); transform: translateY(-3px); }
+    /* Lightbox when clicking the hero gameplay clip */
+    .clip-wrap { cursor: zoom-in; }
+    #clip-lightbox {
+      position: fixed; inset: 0; z-index: 2500;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(8, 4, 18, 0.92);
+      opacity: 0; pointer-events: none; transition: opacity 0.32s var(--ease);
+      padding: 28px; cursor: zoom-out;
+    }
+    #clip-lightbox.open { opacity: 1; pointer-events: auto; }
+    #clip-lightbox video, #clip-lightbox img {
+      max-width: min(1100px, 92vw); max-height: 82vh; border-radius: 12px;
+      border: 1px solid rgba(255,196,224,0.28);
+      box-shadow: 0 30px 90px rgba(0,0,0,0.75);
+      transform: scale(0.94); transition: transform 0.38s var(--ease);
+    }
+    #clip-lightbox.open video, #clip-lightbox.open img { transform: scale(1); }
+    /* Interactive click feedback on spec rows */
+    .kv { cursor: pointer; }
+    .kv.lit {
+      padding-left: 16px;
+      background: linear-gradient(90deg, rgba(45, 226, 230, 0.14), transparent 72%);
+      border-color: rgba(45, 226, 230, 0.52);
+    }
+    .kv.lit::before { transform: scaleY(1); background: linear-gradient(180deg, var(--aqua), var(--rose)); }
+    /* Auto-Tuner Tab */
+    .tuner-grid { display: grid; grid-template-columns: 0.95fr 1.15fr; gap: 48px; align-items: start; margin-top: 28px; }
+    .seg { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 24px; }
+    .seg button {
+      padding: 10px 18px; border: 1px solid var(--line); background: rgba(255,255,255,0.04);
+      color: var(--muted); font-size: 13px; font-weight: 500; cursor: pointer; border-radius: 3px;
+      transition: all 0.22s var(--ease);
+    }
+    .seg button:hover { color: var(--ink); border-color: var(--line-strong); transform: translateY(-1px); }
+    .seg button.active { background: linear-gradient(125deg, var(--rose), var(--sunset)); color: #160924; border-color: transparent; font-weight: 700; }
+    .detect-box {
+      padding: 16px 18px; margin-bottom: 24px; border-left: 2px solid var(--aqua);
+      background: rgba(45, 226, 230, 0.06); font-size: 13px; color: var(--muted); line-height: 1.6;
+    }
+    .detect-box strong { color: var(--ink); }
+    @media (max-width: 960px) { .tuner-grid { grid-template-columns: 1fr; } }
+    @media (prefers-reduced-motion: reduce) {
+      .live-bg { animation: none; }
+      .reveal { transition: none; opacity: 1; transform: none; }
+    }
+    body.entered header { opacity: 1; transform: translateY(0); }
+    .brand {
+      font-family: "Syne", sans-serif; font-weight: 700; font-size: 15px;
+      letter-spacing: -0.02em; color: var(--ink); text-decoration: none; cursor: pointer;
+      transition: letter-spacing 0.3s var(--ease), color 0.25s;
+    }
+    .brand:hover { letter-spacing: 0.06em; color: var(--sunset); }
+    .nav-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+    .nav-tab {
+      background: none; border: none; color: var(--muted);
+      font-size: 12px; font-weight: 500; letter-spacing: 0.09em; text-transform: uppercase;
+      padding: 8px 13px; cursor: pointer; position: relative;
+      transition: color 0.22s, transform 0.22s var(--ease);
+    }
+    .nav-tab::after {
+      content: ""; position: absolute; left: 13px; right: 13px; bottom: 2px; height: 2px;
+      background: linear-gradient(90deg, var(--rose), var(--sunset), var(--aqua));
+      transform: scaleX(0); transform-origin: left;
+      transition: transform 0.32s var(--ease);
+    }
+    .nav-tab:hover { color: var(--ink); transform: translateY(-1px); }
+    .nav-tab:hover::after, .nav-tab.active::after { transform: scaleX(1); }
+    .nav-tab.active { color: var(--ink); }
+    .nav-right { display: flex; align-items: center; gap: 8px; }
+    .nav-ver {
+      font-size: 12px; color: var(--sunset); font-variant-numeric: tabular-nums;
+      background: none; border: none; cursor: pointer; position: relative;
+      transition: color 0.2s, transform 0.2s;
+    }
+    .nav-ver:hover { color: var(--aqua); transform: scale(1.08); }
+    #ver-pop {
+      position: fixed; top: 58px; right: clamp(20px, 5vw, 60px); z-index: 300;
+      width: 310px; padding: 16px 18px; border-radius: 10px;
+      background: rgba(16, 10, 30, 0.94); border: 1px solid rgba(255,196,224,0.22);
+      backdrop-filter: blur(8px); box-shadow: 0 22px 50px rgba(0,0,0,0.6);
+      font-size: 12.5px; color: var(--muted); line-height: 1.55;
+      opacity: 0; transform: translateY(-8px) scale(0.97); pointer-events: none;
+      transition: all 0.26s var(--ease);
+    }
+    #ver-pop.open { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+    #ver-pop strong { display: block; color: var(--ink); font-family: "Syne", sans-serif; font-size: 14px; margin-bottom: 6px; }
+    body.overdrive .live-bg {
+      animation-duration: 5s;
+    }
+    body.overdrive .live-bg::after {
+      animation-duration: 3.5s;
+    }
+
+    /* ============ PAGE TABS ============ */
+    main { position: relative; z-index: 1; }
+    .tab-page { display: none; }
+    .tab-page.active { display: block; animation: pageFade 0.5s var(--ease); }
+    @keyframes pageFade {
+      from { opacity: 0; transform: translateY(16px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* ============ SLIDES ============ */
+    section.slide {
+      min-height: 100vh; display: flex; align-items: center;
+      padding: 120px clamp(24px, 5vw, 60px) 96px;
+      border-top: 1px solid var(--line);
+      position: relative;
+    }
+    section#hero { border-top: none; }
+    .page-pad { min-height: 100vh; padding: 128px clamp(24px, 5vw, 60px) 100px; }
+    .wrap { width: 100%; max-width: 1320px; margin: 0 auto; }
+
+    .wash-pink { background: radial-gradient(ellipse 68% 58% at 88% 45%, rgba(255, 79, 139, 0.20), transparent 68%); }
+    .wash-cyan { background: radial-gradient(ellipse 68% 58% at 14% 50%, rgba(45, 226, 230, 0.18), transparent 68%); }
+    .wash-coral { background: radial-gradient(ellipse 68% 58% at 84% 50%, rgba(255, 156, 89, 0.20), transparent 68%); }
+    .wash-violet { background: radial-gradient(ellipse 68% 58% at 18% 48%, rgba(155, 92, 255, 0.22), transparent 68%); }
+
+    /* Crisp scroll reveals with directional variety */
+    .reveal {
+      opacity: 0; transform: translateY(34px);
+      transition: opacity 0.8s var(--ease), transform 0.9s var(--ease);
+    }
+    .reveal.from-left { transform: translateX(-28px); }
+    .reveal.from-right { transform: translateX(28px); }
+    .reveal.in { opacity: 1; transform: translate(0, 0); }
+    .reveal.d1 { transition-delay: 0.08s; }
+    .reveal.d2 { transition-delay: 0.16s; }
+    /* Staggered row entrances inside revealed slides */
+    .reveal .kv { opacity: 0; transform: translateX(14px); transition: opacity 0.55s var(--ease), transform 0.6s var(--ease), padding-left 0.28s var(--ease), background 0.28s, border-color 0.28s; }
+    .reveal.in .kv { opacity: 1; transform: translateX(0); }
+    .reveal.in .kv:nth-child(1) { transition-delay: 0.06s; }
+    .reveal.in .kv:nth-child(2) { transition-delay: 0.12s; }
+    .reveal.in .kv:nth-child(3) { transition-delay: 0.18s; }
+    .reveal.in .kv:nth-child(4) { transition-delay: 0.24s; }
+    .reveal.in .kv:nth-child(5) { transition-delay: 0.30s; }
+    .mac-server-row { transition: background 0.2s, padding-left 0.24s var(--ease); }
+    .mac-server-row:hover { background: rgba(255,255,255,0.035); padding-left: 8px !important; }
+
+    /* ============ HERO ============ */
+    .hero-grid {
+      display: flex; flex-direction: column; align-items: center; text-align: center;
+      max-width: 820px; margin: 0 auto;
+    }
+    .hero-grid .winmac-only {
+      border-left: none; padding-left: 0;
+      padding-bottom: 5px; border-bottom: 1.5px solid var(--rose);
+    }
+    .hero-grid .winmac-only:hover { padding-left: 0; border-color: var(--aqua); }
+    .hero-grid .body-copy { max-width: 600px; margin-left: auto; margin-right: auto; }
+    .hero-grid .hero-btns { justify-content: center; }
+    .hero-grid .hero-stats { justify-content: center; flex-wrap: wrap; }
+    .winmac-only {
+      display: inline-flex; align-items: center; gap: 9px;
+      font-size: 11px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--sunset); margin-bottom: 18px;
+      padding-left: 10px; border-left: 2px solid var(--rose);
+      transition: border-color 0.25s, color 0.25s, padding-left 0.25s var(--ease);
+    }
+    .winmac-only:hover { color: var(--aqua); border-color: var(--aqua); padding-left: 14px; }
+    .slide-num {
+      font-family: "Syne", sans-serif; font-size: 12.5px; font-weight: 700;
+      letter-spacing: 0.14em; color: var(--rose); margin-bottom: 12px; display: block;
+    }
+    .hero-title {
+      font-family: "Syne", sans-serif;
+      font-size: clamp(3rem, 5.8vw, 5.3rem);
+      font-weight: 700; line-height: 0.94; letter-spacing: -0.04em;
+      margin-bottom: 22px;
+    }
+    .hero-title span {
+      display: block;
+      background: linear-gradient(95deg, var(--rose), var(--sunset) 58%, var(--aqua));
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    .sec-title {
+      font-family: "Syne", sans-serif;
+      font-size: clamp(2.3rem, 4.5vw, 3.9rem);
+      font-weight: 700; line-height: 0.98; letter-spacing: -0.035em;
+      background: linear-gradient(110deg, #fff6f2 22%, #ffc3dc 64%, #a5f8fb 100%);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+      margin-bottom: 20px;
+    }
+    .body-copy {
+      font-size: 15.5px; line-height: 1.7; color: var(--muted);
+      max-width: 500px; margin-bottom: 28px;
+    }
+    .body-copy code {
+      font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13.5px;
+      color: #ffdce9; background: rgba(255,255,255,0.06); padding: 1px 6px; border-radius: 3px;
+    }
+
+    /* Buttons with subtle sheen sweep on hover */
+    .hero-btns { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
+    .btn {
+      position: relative; overflow: hidden;
+      display: inline-flex; align-items: center; gap: 9px;
+      padding: 14px 24px; font-size: 12.5px; font-weight: 700;
+      letter-spacing: 0.06em; text-transform: uppercase;
+      text-decoration: none; cursor: pointer; border-radius: 2px;
+      transition: transform 0.28s var(--ease), filter 0.25s, border-color 0.25s, color 0.25s, box-shadow 0.28s var(--ease);
+    }
+    .btn::before {
+      content: ""; position: absolute; top: 0; left: -120%; width: 60%; height: 100%;
+      background: linear-gradient(115deg, transparent, rgba(255,255,255,0.32), transparent);
+      transform: skewX(-20deg);
+      transition: left 0.6s var(--ease);
+      pointer-events: none;
+    }
+    .btn:hover::before { left: 160%; }
+    .btn .ico { transition: transform 0.26s var(--ease); }
+    .btn:hover .ico { transform: translateY(2px); }
+    .btn:hover .ico-r { transform: translateX(4px); }
+    .btn-solid {
+      background: linear-gradient(125deg, var(--rose), var(--sunset) 70%, var(--gold));
+      color: #160924; border: none; box-shadow: 0 10px 28px rgba(255, 79, 139, 0.34);
+    }
+    .btn-solid:hover { filter: brightness(1.07); transform: translateY(-2px); box-shadow: 0 16px 38px rgba(255, 156, 89, 0.44); }
+    .btn-winmac {
+      background: rgba(45, 226, 230, 0.10); color: var(--aqua); border: 1px solid rgba(45, 226, 230, 0.42);
+    }
+    .btn-winmac:hover { background: rgba(45, 226, 230, 0.18); border-color: var(--aqua); transform: translateY(-2px); }
+    .btn-outline { background: rgba(255,255,255,0.04); color: var(--ink); border: 1px solid var(--line-strong); }
+    .btn-outline:hover { border-color: var(--sunset); color: var(--sunset); transform: translateY(-2px); }
+
+    .req-line {
+      font-size: 12px; color: var(--dim); margin-bottom: 30px; letter-spacing: 0.02em;
+    }
+    .req-line strong { color: var(--muted); font-weight: 500; }
+
+    .hero-stats {
+      display: flex; gap: 36px; padding-top: 22px; border-top: 1px solid var(--line);
+      font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: 0.1em;
+    }
+    .hero-stats div { transition: transform 0.25s var(--ease); }
+    .hero-stats div:hover { transform: translateY(-2px); }
+    .hero-stats strong { display: block; font-size: 18px; color: var(--ink); margin-bottom: 2px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+    /* Slanted 3D Gameplay Stage */
+    .stage { perspective: 1500px; }
+    .clip-wrap {
+      position: relative; width: 100%; aspect-ratio: 16 / 9.5;
+      transform: rotateY(-13deg) rotateX(4deg);
+      transform-style: preserve-3d;
+      border: 1px solid rgba(255, 156, 198, 0.38);
+      box-shadow:
+        -32px 38px 80px rgba(10, 2, 22, 0.72),
+        0 0 46px rgba(255, 79, 139, 0.28),
+        24px -18px 60px rgba(45, 226, 230, 0.20);
+      background: #140826; overflow: hidden;
+      transition: transform 0.32s var(--ease), box-shadow 0.35s var(--ease), border-color 0.35s;
+    }
+    .clip-wrap:hover {
+      border-color: rgba(45, 226, 230, 0.62);
+      box-shadow:
+        -22px 28px 70px rgba(10, 2, 22, 0.78),
+        0 0 54px rgba(45, 226, 230, 0.28);
+    }
+    .clip-wrap video, .clip-wrap img, .clip-wrap iframe { width: 100%; height: 100%; object-fit: cover; display: block; border: 0; }
+    .clip-glint {
+      position: absolute; inset: 0; pointer-events: none; opacity: 0;
+      transition: opacity 0.35s var(--ease);
+    }
+    .clip-wrap:hover .clip-glint { opacity: 1; }
+    .clip-cap {
+      display: flex; justify-content: space-between; margin-top: 16px;
+      font-size: 11px; color: var(--dim); letter-spacing: 0.08em; text-transform: uppercase;
+    }
+    .clip-cap a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); transition: color 0.2s, border-color 0.2s; }
+    .clip-cap a:hover { color: var(--aqua); border-color: var(--aqua); }
+
+    /* ============ SPLIT FEATURE SLIDES ============ */
+    .split { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(40px, 6vw, 84px); align-items: center; }
+    .split.rev > :first-child { order: 2; }
+    .spec-list { border-top: 1px solid var(--line); }
+    .kv {
+      position: relative;
+      display: flex; justify-content: space-between; align-items: baseline; gap: 20px;
+      padding: 18px 8px 18px 0; border-bottom: 1px solid var(--line); font-size: 14px;
+      transition: padding-left 0.28s var(--ease), background 0.28s, border-color 0.28s;
+    }
+    .kv::before {
+      content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px;
+      background: linear-gradient(180deg, var(--rose), var(--sunset));
+      transform: scaleY(0); transition: transform 0.28s var(--ease);
+    }
+    .kv:hover {
+      padding-left: 14px;
+      background: linear-gradient(90deg, rgba(255, 79, 139, 0.08), transparent 70%);
+      border-color: rgba(255, 156, 89, 0.35);
+    }
+    .kv:hover::before { transform: scaleY(1); }
+    .kv span { color: var(--muted); transition: color 0.22s; }
+    .kv:hover span { color: var(--ink); }
+    .kv strong { font-weight: 500; color: var(--ink); text-align: right; transition: color 0.22s; }
+    .kv:hover strong { color: var(--aqua); }
+
+    /* Auto FG */
+    .fg-readout {
+      font-family: "Syne", sans-serif;
+      font-size: clamp(2.2rem, 3.8vw, 3.4rem);
+      font-weight: 700; letter-spacing: -0.03em; color: var(--aqua);
+      margin-bottom: 14px; transition: color 0.35s var(--ease);
+    }
+    .fg-readout.down { color: var(--sunset); }
+    .fg-frames { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 18px; }
+    .fg-cell {
+      aspect-ratio: 1 / 0.85; border: 1px solid var(--line);
+      display: flex; flex-direction: column; justify-content: flex-end; padding: 12px;
+      font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase;
+      transition: transform 0.3s var(--ease), opacity 0.35s, border-color 0.3s, background 0.3s;
+    }
+    .fg-cell:hover { transform: translateY(-5px); border-color: var(--ink); }
+    .fg-cell.real { background: linear-gradient(180deg, rgba(255,79,139,0.24), rgba(255,156,89,0.10)); border-color: rgba(255,79,139,0.5); }
+    .fg-cell.gen { background: rgba(45,226,230,0.08); border-color: rgba(45,226,230,0.34); color: var(--aqua); }
+    .fg-cell.dropped { opacity: 0.14; border-style: dashed; }
+    .fg-note { font-size: 13px; color: var(--muted); padding-top: 12px; border-top: 1px solid var(--line); min-height: 44px; }
+
+    /* Supported Mods Table */
+    .mods-table { border-top: 1px solid var(--line); margin-top: 28px; }
+    .mod-row {
+      display: grid; grid-template-columns: 1.15fr 1fr 1.6fr auto; gap: 24px;
+      align-items: center; padding: 26px 8px 26px 0;
+      border-bottom: 1px solid var(--line); position: relative;
+      transition: padding-left 0.3s var(--ease), background 0.3s, border-color 0.3s;
+    }
+    .mod-row::before {
+      content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px;
+      background: linear-gradient(180deg, var(--rose), var(--aqua));
+      transform: scaleY(0); transition: transform 0.3s var(--ease);
+    }
+    .mod-row:hover {
+      padding-left: 16px;
+      background: linear-gradient(90deg, rgba(45, 226, 230, 0.06), transparent 65%);
+      border-color: rgba(45, 226, 230, 0.32);
+    }
+    .mod-row:hover::before { transform: scaleY(1); }
+    .mod-name { font-family: "Syne", sans-serif; font-size: 1.25rem; font-weight: 600; margin-bottom: 4px; }
+    .mod-file { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 11.5px; color: var(--dim); }
+    .mod-host { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--sunset); }
+    .mod-desc { font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+    .mod-link {
+      font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--aqua); text-decoration: none; white-space: nowrap;
+      border-bottom: 1px solid rgba(45, 226, 230, 0.35); padding-bottom: 2px;
+      transition: color 0.2s, border-color 0.2s, letter-spacing 0.25s var(--ease);
+    }
+    .mod-link:hover { color: #fff; border-color: #fff; letter-spacing: 0.12em; }
+    .compat-note {
+      margin-top: 28px; padding: 18px 22px; border-left: 2px solid var(--aqua);
+      background: rgba(45, 226, 230, 0.05); font-size: 14px; color: var(--muted); line-height: 1.6;
+      max-width: 780px;
+    }
+
+    /* Setup */
+    .setup-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 36px; margin: 36px 0 44px; }
+    .step-col {
+      border-top: 1px solid var(--line-strong); padding-top: 22px;
+      transition: border-color 0.3s, transform 0.3s var(--ease);
+    }
+    .step-col:hover { border-color: var(--sunset); transform: translateY(-4px); }
+    .step-col h3 { font-family: "Syne", sans-serif; font-size: 1.25rem; margin: 8px 0; }
+    .step-col p { font-size: 14px; color: var(--muted); line-height: 1.6; margin-bottom: 14px; }
+    .cmd {
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      padding: 12px 14px; background: rgba(10, 5, 22, 0.62); border: 1px solid var(--line);
+      font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; color: #fff;
+      transition: border-color 0.25s;
+    }
+    .cmd:hover { border-color: rgba(45, 226, 230, 0.45); }
+    .cmd button {
+      background: none; border: none; color: var(--sunset); font-size: 11px;
+      letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer; font-weight: 700;
+      transition: color 0.2s, transform 0.2s;
+    }
+    .cmd button:hover { color: var(--aqua); transform: scale(1.06); }
+    pre.tree {
+      padding: 22px 24px; background: rgba(10, 5, 22, 0.62); border: 1px solid var(--line);
+      font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13px; line-height: 1.75;
+      color: #ffdce9; overflow-x: auto;
+    }
+
+    /* FAQ Accordion */
+    .faq-list { border-top: 1px solid var(--line); max-width: 920px; }
+    .faq-item { border-bottom: 1px solid var(--line); transition: border-color 0.25s; }
+    .faq-item:hover { border-color: rgba(255, 156, 89, 0.35); }
+    .faq-q {
+      width: 100%; background: none; border: none; color: var(--ink);
+      display: flex; justify-content: space-between; align-items: center; gap: 20px;
+      padding: 24px 0; text-align: left; cursor: pointer;
+      font-family: "Syne", sans-serif; font-size: 1.15rem; font-weight: 600;
+      transition: color 0.22s, padding-left 0.28s var(--ease);
+    }
+    .faq-q:hover { color: var(--sunset); padding-left: 8px; }
+    .faq-q span.plus { color: var(--sunset); font-size: 1.4rem; transition: transform 0.3s var(--ease), color 0.25s; }
+    .faq-item.open .faq-q span.plus { transform: rotate(45deg); color: var(--aqua); }
+    .faq-a {
+      max-height: 0; overflow: hidden; transition: max-height 0.38s var(--ease), padding-bottom 0.3s;
+      color: var(--muted); font-size: 14.5px; line-height: 1.7;
+    }
+    .faq-item.open .faq-a { max-height: 280px; padding-bottom: 24px; }
+
+    /* Contact */
+    .contact-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 28px; max-width: 960px; margin-top: 28px; }
+    .contact-link {
+      display: block; text-decoration: none; color: inherit;
+      padding: 28px 0; border-top: 1px solid var(--line-strong);
+      transition: padding-left 0.3s var(--ease), border-color 0.3s, background 0.3s;
+    }
+    .contact-link:hover {
+      padding-left: 14px; border-color: var(--sunset);
+      background: linear-gradient(90deg, rgba(255, 79, 139, 0.06), transparent 70%);
+    }
+    .contact-link small { display: block; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--aqua); margin-bottom: 8px; }
+    .contact-link strong { display: block; font-family: "Syne", sans-serif; font-size: 1.45rem; margin-bottom: 6px; transition: color 0.22s; }
+    .contact-link:hover strong { color: var(--sunset); }
+    .contact-link p { font-size: 14px; color: var(--muted); line-height: 1.6; }
+
+    /* Toast Demos */
+    #xbox-toast {
+      position: fixed; bottom: 32px; left: 50%; transform: translateX(-50%) scale(0.75);
+      z-index: 2000; opacity: 0; pointer-events: none;
+      height: 54px; width: 54px; border-radius: 999px;
+      background: rgba(20, 20, 22, 0.96); border: 1px solid rgba(255,255,255,0.14);
+      box-shadow: 0 14px 40px rgba(0,0,0,0.6);
+      display: flex; align-items: center; gap: 12px; padding: 5px; overflow: hidden;
+      transition: opacity 0.25s, transform 0.32s var(--ease), width 0.4s var(--ease);
+    }
+    #xbox-toast.pop { opacity: 1; transform: translateX(-50%) scale(1); }
+    #xbox-toast.expand { width: 348px; }
+    .xb-dot { width: 42px; height: 42px; min-width: 42px; border-radius: 50%; background: linear-gradient(180deg, #1ea322, #107c10); display: grid; place-items: center; }
+    .xb-copy { white-space: nowrap; opacity: 0; transition: opacity 0.2s; }
+    #xbox-toast.expand .xb-copy { opacity: 1; }
+    .xb-copy small { display: block; font-size: 11px; color: rgba(255,255,255,0.66); }
+    .xb-copy strong { font-size: 13px; font-weight: 600; }
+
+    #ps5-toast {
+      position: fixed; top: 76px; right: 24px; z-index: 2000;
+      width: 332px; padding: 9px 12px; border-radius: 8px;
+      background: rgba(24, 24, 28, 0.96); border: 1px solid rgba(255,255,255,0.14);
+      display: flex; align-items: center; gap: 11px;
+      transform: translateX(40px); opacity: 0; pointer-events: none;
+      transition: all 0.35s var(--ease);
+    }
+    #ps5-toast.show { transform: translateX(0); opacity: 1; }
+    #ps5-toast img { width: 36px; height: 36px; border-radius: 4px; object-fit: cover; }
+    #ps5-toast strong { display: block; font-size: 13px; font-weight: 500; }
+    #ps5-toast small { font-size: 11px; color: rgba(255,255,255,0.66); }
+
+    footer {
+      padding: 40px clamp(24px, 5vw, 60px); border-top: 1px solid var(--line);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 16px;
+      font-size: 12px; color: var(--dim); letter-spacing: 0.04em;
+    }
+    footer a { color: var(--muted); text-decoration: none; transition: color 0.2s; }
+    footer a:hover { color: var(--aqua); }
+
+    /* ============ DISCORD RPC CARD ============ */
+    .rpc-controls { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    .rpc-btn {
+      padding: 6px 12px; border: 1px solid var(--line); background: rgba(255,255,255,0.04);
+      color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+      border-radius: 999px; cursor: pointer; transition: all 0.2s var(--ease);
+    }
+    .rpc-btn:hover { color: #fff; border-color: var(--line-strong); }
+    .rpc-btn.active { background: linear-gradient(125deg, var(--rose), var(--sunset)); color: #160924; border-color: transparent; }
+    .rpc-card {
+      width: 100%; max-width: 440px; margin-left: auto;
+      background: #14121d; border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 12px; padding: 18px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 36px rgba(155, 92, 255, 0.16);
+      transition: transform 0.35s var(--ease), border-color 0.3s;
+    }
+    .rpc-card:hover { transform: translateY(-4px); border-color: rgba(45, 226, 230, 0.4); }
+    .rpc-head {
+      font-size: 10.5px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--dim); margin-bottom: 12px; display: flex; justify-content: space-between;
+    }
+    .rpc-body { display: flex; gap: 14px; align-items: center; }
+    .rpc-art { position: relative; width: 76px; height: 76px; flex-shrink: 0; }
+    .rpc-art img.main { width: 76px; height: 76px; border-radius: 10px; object-fit: cover; display: block; border: 1px solid rgba(255,255,255,0.12); }
+    .rpc-art img.mini {
+      position: absolute; right: -4px; bottom: -4px; width: 26px; height: 26px;
+      border-radius: 50%; object-fit: cover; border: 2px solid #14121d;
+    }
+    .rpc-meta strong { display: block; font-size: 14.5px; color: #fff; margin-bottom: 3px; }
+    .rpc-meta div { font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+    .rpc-meta .rpc-time { font-size: 11.5px; color: var(--aqua); margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .rpc-tag {
+      display: inline-block; margin-top: 12px; padding: 4px 9px; border-radius: 4px;
+      font-size: 11px; color: var(--muted); background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.1);
+    }
+
+    /* ============ AUTHENTIC MAC APP MOCKUP ============ */
+    .mac-app {
+      --app-accent: #52b7ff;
+      --app-accent2: #80e0ff;
+      width: 100%; border-radius: 20px; overflow: hidden;
+      background: linear-gradient(160deg, rgba(28, 30, 38, 0.96), rgba(16, 17, 23, 0.98));
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 38px 95px rgba(0, 0, 0, 0.72), 0 0 0 0.5px rgba(255,255,255,0.08) inset;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", sans-serif;
+    }
+    .mac-titlebar {
+      height: 32px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between;
+      font-size: 11px; color: rgba(255,255,255,0.45);
+    }
+    .mac-dots { display: flex; gap: 7px; }
+    .mac-dots i { width: 11px; height: 11px; border-radius: 50%; display: block; }
+    .mac-dots i:nth-child(1) { background: #ff5f57; }
+    .mac-dots i:nth-child(2) { background: #febc2e; }
+    .mac-dots i:nth-child(3) { background: #28c840; }
+    .mac-body {
+      display: flex; gap: 12px; padding: 4px 12px 12px; min-height: 520px;
+    }
+    .mac-body.rail-right { flex-direction: row-reverse; }
+    .mac-rail {
+      width: 226px; flex-shrink: 0; padding: 12px; border-radius: 18px;
+      background: rgba(22, 12, 36, 0.82); border: 1px solid rgba(255,255,255,0.09);
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .mac-brand { display: flex; align-items: center; gap: 9px; padding: 2px 2px 6px; }
+    .mac-logo {
+      width: 32px; height: 32px; border-radius: 9px; flex-shrink: 0;
+      background: linear-gradient(135deg, var(--app-accent), var(--app-accent2));
+      display: grid; place-items: center; color: #fff; font-size: 14px; font-weight: 700;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.28);
+    }
+    .mac-brand-txt strong { display: block; font-size: 14px; font-weight: 700; color: #fff; line-height: 1.1; }
+    .mac-brand-txt span { font-size: 10px; color: rgba(255,255,255,0.52); display: inline-flex; align-items: center; gap: 4px; }
+    .mac-brand-txt span::before { content: ""; width: 5.5px; height: 5.5px; border-radius: 50%; background: rgba(255,255,255,0.4); }
+    .mac-flip {
+      margin-left: auto; width: 24px; height: 24px; border-radius: 50%; border: none;
+      background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.68);
+      font-size: 11px; cursor: pointer; display: grid; place-items: center;
+    }
+    .mac-flip:hover { background: rgba(255,255,255,0.16); color: #fff; }
+    .mac-grp { font-size: 9px; font-weight: 700; letter-spacing: 0.1em; color: rgba(255,255,255,0.34); padding: 6px 10px 1px; }
+    .mac-item {
+      width: 100%; background: none; border: none; color: rgba(255,255,255,0.8);
+      text-align: left; font-size: 12.5px; font-weight: 500; padding: 6px 10px; border-radius: 9px;
+      display: flex; justify-content: space-between; align-items: center; cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .mac-item:hover { background: rgba(255,255,255,0.06); }
+    .mac-item.active {
+      background: linear-gradient(135deg, var(--app-accent), var(--app-accent2));
+      color: #fff; font-weight: 600; box-shadow: 0 3px 10px rgba(0,0,0,0.25);
+    }
+    .mac-item small {
+      font-size: 9.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px;
+      background: rgba(255,255,255,0.1); color: rgba(255,255,255,0.8); font-variant-numeric: tabular-nums;
+    }
+    .mac-item.active small { background: rgba(255,255,255,0.24); color: #fff; }
+    .mac-swatches { display: flex; gap: 5px; padding: 8px 4px 4px; margin-top: auto; border-top: 1px solid rgba(255,255,255,0.07); }
+    .mac-swatches button {
+      width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.26); cursor: pointer;
+      transition: transform 0.18s;
+    }
+    .mac-swatches button.sel { transform: scale(1.16); border-color: #fff; }
+    .mac-gamepill {
+      padding: 7px 10px; border-radius: 10px; background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.08);
+    }
+    .mac-gamepill strong { display: block; font-size: 11px; color: #fff; }
+    .mac-gamepill span { font-size: 9.5px; color: rgba(255,255,255,0.5); }
+    .mac-play {
+      width: 100%; padding: 9px; border-radius: 11px; border: none;
+      background: linear-gradient(135deg, var(--app-accent), var(--app-accent2));
+      color: #fff; font-weight: 700; font-size: 13px; cursor: pointer;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.28);
+    }
+    .mac-play:hover { filter: brightness(1.06); }
+    .mac-util { display: flex; align-items: center; gap: 6px; padding-top: 2px; font-size: 9.5px; color: rgba(255,255,255,0.42); }
+    .mac-util span.u { width: 22px; height: 22px; border-radius: 50%; background: rgba(255,255,255,0.06); display: grid; place-items: center; font-size: 10px; color: rgba(255,255,255,0.7); }
+    .mac-util small { margin-left: auto; }
+    .mac-canvas {
+      flex: 1; border-radius: 18px;
+      background: rgba(255,255,255,0.032); border: 1px solid rgba(255,255,255,0.08);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .mac-hdr {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      padding: 16px 20px 12px; border-bottom: 1px solid rgba(255,255,255,0.08);
+    }
+    .mac-hdr h4 { font-size: 17px; font-weight: 700; color: #fff; margin-bottom: 1px; }
+    .mac-hdr p { font-size: 11px; color: rgba(255,255,255,0.52); }
+    .mac-hbtn {
+      font-size: 11px; font-weight: 600; padding: 5px 10px; border-radius: 6px;
+      background: var(--app-accent); color: #fff; border: none;
+    }
+    .mac-pane-body { padding: 16px 20px; }
+    .mac-pane { display: none; animation: pageFade 0.25s var(--ease); }
+    .mac-pane.active { display: flex; flex-direction: column; }
+    .mac-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+    .mac-metric {
+      padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.08);
+    }
+    .mac-metric small { display: block; font-size: 10px; color: rgba(255,255,255,0.5); }
+    .mac-metric strong { font-size: 17px; color: #fff; font-variant-numeric: tabular-nums; }
+    .mac-card {
+      border-radius: 12px; background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.08); padding: 2px 14px;
+    }
+    .mac-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 11px 0; border-bottom: 1px solid rgba(255,255,255,0.06); font-size: 12.5px; color: #fff;
+    }
+    .mac-row:last-child { border-bottom: none; }
+    .mac-row small { display: block; font-size: 10.5px; color: rgba(255,255,255,0.48); margin-top: 1px; }
+    .mac-toggle {
+      width: 32px; height: 18px; border-radius: 999px; border: none; cursor: pointer;
+      background: rgba(255,255,255,0.18); position: relative; transition: background 0.2s; flex-shrink: 0;
+    }
+    .mac-toggle::after {
+      content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+      border-radius: 50%; background: #fff; transition: transform 0.2s var(--ease);
+    }
+    .mac-toggle.on { background: var(--app-accent); }
+    .mac-toggle.on::after { transform: translateX(14px); }
+    .mac-pill {
+      font-size: 10px; font-weight: 600; padding: 3px 8px; border-radius: 999px;
+      background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.8);
+    }
+    .mac-server-card {
+      border-radius: 12px;
+      background: rgba(18, 9, 32, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      padding: 4px 14px;
+      overflow: hidden;
+    }
+    .mac-server-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 12px 0; border-bottom: 1px solid rgba(255,255,255,0.06);
+      font-size: 12.5px; color: #fff; min-width: 0;
+    }
+    .mac-server-row:last-child { border-bottom: none; }
+    .mac-server-info { flex: 1; min-width: 0; overflow: hidden; }
+    .mac-server-info strong {
+      display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .mac-server-info small {
+      display: block; font-size: 11px; color: rgba(255,255,255,0.52); margin-top: 3px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .mac-server-meta {
+      display: flex; align-items: center; gap: 14px; font-size: 11.5px;
+      color: rgba(255,255,255,0.72); font-variant-numeric: tabular-nums;
+      flex-shrink: 0; white-space: nowrap;
+    }
+    .mac-ping { color: #4ade80; }
+    .mac-join-disabled {
+      font-size: 10.5px; font-weight: 600; padding: 5px 12px; border-radius: 6px;
+      background: rgba(255,255,255,0.06); color: rgba(255,255,255,0.38);
+      border: 1px solid rgba(255,255,255,0.10); cursor: not-allowed;
+    }
+
+    /* Setup checklists */
+    .prereq-bar {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px;
+      margin: 28px 0 36px; padding: 20px 0;
+      border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+    }
+    .prereq-bar div strong { display: block; font-size: 13px; color: var(--ink); margin-bottom: 2px; }
+    .prereq-bar div span { font-size: 12px; color: var(--dim); }
+
+    @media (max-width: 960px) {
+      .hero-grid, .split, .setup-grid, .contact-grid { grid-template-columns: 1fr; }
+      .split.rev > :first-child { order: 0; }
+      .mod-row { grid-template-columns: 1fr; gap: 10px; }
+      .clip-wrap { transform: none; }
+      .nav-right { display: flex; align-items: center; gap: 8px; }
+    .nav-ver { display: none; }
+      .rpc-card { margin: 0; max-width: 100%; }
+      .mac-body, .mac-body.rail-right { flex-direction: column; }
+      .mac-rail { width: 100%; }
+    }
+  </style>
+</head>
+<body class="entered">
+  <div class="live-bg" aria-hidden="true"></div>
+  <div id="progress-bar"></div>
+
+  <!-- TOP NAV -->
+  <header>
+    <a class="brand" data-tab="overview">LEONIDA</a>
+    <nav class="nav-tabs">
+      <button class="nav-tab active" data-tab="overview">Overview</button>
+      <button class="nav-tab" data-tab="mods">Supported Mods</button>
+      <button class="nav-tab" data-tab="online">Online</button>
+      <button class="nav-tab" data-tab="tuner">Auto-Tuner</button>
+      <button class="nav-tab" data-tab="setup">Setup</button>
+      <button class="nav-tab" data-tab="faq">FAQ</button>
+      <button class="nav-tab" data-tab="contact">Contact</button>
+    </nav>
+    <button class="nav-ver" id="nav-ver" title="Click for latest release notes">v2.8</button>
+  </header>
+  <div id="ver-pop">
+    <strong id="ver-pop-title">Leonida v2.8</strong>
+    <div id="ver-pop-body">3× / 4× Frame Gen auto-patching, Hardware Auto-Tuner, Xbox &amp; PS5 Trophies, and live FasterMP Online server directory.</div>
+  </div>
+
+  <!-- LIVE TOAST DEMOS -->
+  <div id="xbox-toast">
+    <div class="xb-dot">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff"><path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94A5.01 5.01 0 0 0 11 15.9V19H7v2h10v-2h-4v-3.1a5.01 5.01 0 0 0 3.61-2.96C19.08 12.63 21 10.55 21 8V7c0-1.1-.9-2-2-2z"/></svg>
+    </div>
+    <div class="xb-copy">
+      <small>Achievement unlocked</small>
+      <strong>G 10 – Trust · Breakfast Run</strong>
+    </div>
+  </div>
+  <div id="ps5-toast">
+    <img src="trophy-art.png" alt="Trophy Artwork" />
+    <div>
+      <strong>Trust — Breakfast Run</strong>
+      <small>Trophy earned!</small>
+    </div>
+  </div>
+
+  <main>
+    <!-- ==================== TAB: OVERVIEW ==================== -->
+    <div class="tab-page active" id="tab-overview">
+      <!-- HERO -->
+      <section class="slide" id="hero">
+        <div class="wrap hero-grid" id="hero-grid">
+          <div>
+            <div class="winmac-only" id="live-pill">WinMac Only · Release v2.8</div>
+            <h1 class="hero-title">Leonida<span>Mod Manager</span></h1>
+            <p class="body-copy">
+              Built exclusively for <strong>WinMac</strong> on Apple Silicon. Load Windows mods and Luau scripts safely, join Online Mode inside the game window, manage saves and keybinds, and run 3× / 4× Frame Generation.
+            </p>
+            <div class="hero-btns hero-btns-stack">
+              <div class="hero-btns-row">
+                <a class="btn btn-solid" id="download-btn" href="https://github.com/maxzlikescode/Leonida-Mods-Manager-macOS/releases/latest" target="_blank" rel="noopener">
+                  Download Latest <span class="ico">↓</span>
+                </a>
+                <a class="btn btn-outline" href="https://github.com/maxzlikescode/Leonida-Mods-Manager-macOS" target="_blank" rel="noopener">
+                  Source Code <span class="ico-r">→</span>
+                </a>
+              </div>
+              <a class="btn btn-winmac" href="https://github.com/sahib453/WinMac" target="_blank" rel="noopener">
+                Download WinMac <span class="ico-r">↗</span>
+              </a>
+            </div>
+            <div class="req-line"><strong>Runs with WinMac only.</strong> Requires an existing WinMac install on macOS 15+ (Apple Silicon).</div>
+            <div class="hero-stats">
+              <div><strong id="gh-stars">—</strong>Stars</div>
+              <div><strong id="gh-dl">—</strong>Downloads</div>
+              <div><strong>M1–M5</strong>macOS 15+</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 01: MOD LOADING -->
+      <section class="slide wash-pink">
+        <div class="wrap split">
+          <div class="reveal from-left">
+            <span class="slide-num">01 / MOD LOADING</span>
+            <h2 class="sec-title">Drop, inspect,<br>and toggle in place.</h2>
+            <p class="body-copy">
+              Drag any <code>.zip</code>, <code>.dll</code>, <code>.asi</code>, or folder straight into the window. Leonida scans x64 compatibility before installing into <code>mods/</code> or <code>mods/plugins/</code>, with profiles, backups, and curated mod discovery built in.
+            </p>
+            <button class="btn btn-outline" data-tab="mods">View Supported Mods <span class="ico-r">→</span></button>
+          </div>
+          <div class="spec-list reveal from-right d1">
+            <div class="kv"><span>Supported Formats</span><strong>.zip · .dll · .asi · folders</strong></div>
+            <div class="kv"><span>Safe Toggling</span><strong>In-place .disabled renaming</strong></div>
+            <div class="kv"><span>Profiles &amp; Backups</span><strong>One-click loadout switching</strong></div>
+            <div class="kv"><span>Recovery</span><strong>Trash removal + Undo (⌥⌘Z)</strong></div>
+            <div class="kv"><span>Curated Discovery</span><strong>Browse &amp; install vetted mods</strong></div>
+            <div class="kv"><span>Conflict Detection</span><strong>Flags duplicate DLL / ASI files</strong></div>
+            <div class="kv"><span>macOS Config Fix</span><strong>Auto-safe vi_radio.toml setup</strong></div>
+            <div class="kv"><span>Compatibility</span><strong>Most mods (excl. D3D12)</strong></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 02: SCRIPT LOADING -->
+      <section class="slide wash-cyan">
+        <div class="wrap split rev">
+          <div class="reveal from-right">
+            <span class="slide-num">02 / SCRIPT LOADING</span>
+            <h2 class="sec-title">Clean control over<br>every Luau script.</h2>
+            <p class="body-copy">
+              Manage VISE and ViceLua scripts inside <code>mods/scripts/</code> without touching Finder. Enable or disable individual scripts, inspect bundled packages, and keep your load order lean so gameplay stays snappy.
+            </p>
+          </div>
+          <div class="spec-list reveal from-left d1">
+            <div class="kv"><span>Runtimes</span><strong>VISE &amp; ViceHook ViceLua</strong></div>
+            <div class="kv"><span>Scripts Folder</span><strong>mods/scripts/ managed live</strong></div>
+            <div class="kv"><span>Script Packages</span><strong>Install &amp; toggle cleanly</strong></div>
+            <div class="kv"><span>Telemetry Bridge</span><strong>Streams live game data to app</strong></div>
+            <div class="kv"><span>Load Order Control</span><strong>Keep startup lean &amp; stable</strong></div>
+            <div class="kv"><span>Quick Swap</span><strong>Update scripts between launches</strong></div>
+            <div class="kv"><span>Safety</span><strong>Disable without deleting files</strong></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 03: ONLINE MODE -->
+      <section class="slide wash-coral">
+        <div class="wrap split">
+          <div class="reveal from-left">
+            <span class="slide-num">03 / ONLINE MODE</span>
+            <h2 class="sec-title">Multiplayer right<br>inside the window.</h2>
+            <p class="body-copy">
+              Browse servers and connect with native Web UI rendering inside WinMac via the bundled <code>WKWebView</code> NUI bridge. Story Mode mods are automatically parked while you play online, with a 5-second rules agreement before connecting.
+            </p>
+          </div>
+          <div class="spec-list reveal from-right d1">
+            <div class="kv"><span>UI Bridge</span><strong>Native macOS WKWebView NUI</strong></div>
+            <div class="kv"><span>Isolation</span><strong>Auto-parks Story Mode mods</strong></div>
+            <div class="kv"><span>Server Browser</span><strong>Built-in FasterMP (SixM) tab</strong></div>
+            <div class="kv"><span>Live Filtering</span><strong>Search &amp; sort by player count</strong></div>
+            <div class="kv"><span>In-Game Menu</span><strong>Fn + F8 overlay inside game</strong></div>
+            <div class="kv"><span>Clean Return</span><strong>Restores Story mods on exit</strong></div>
+            <div class="kv"><span>Safety</span><strong>5-second rules check on join</strong></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 04: SAVES, KEYBINDS & 3D KEYBOARD -->
+      <section class="slide wash-violet">
+        <div class="wrap">
+          <div class="split rev">
+            <div class="reveal from-right">
+              <span class="slide-num">04 / SAVES &amp; CONTROLS</span>
+              <h2 class="sec-title">Saves, keybinds,<br>and a 3D keyboard.</h2>
+              <p class="body-copy">
+                Edit active saves, switch between curated progress presets, and restore backups whenever you want. Remap mod and HUD hotkeys visually using the interactive 3D keyboard view, plus dedicated Jason &amp; Lucia companion controls.
+              </p>
+            </div>
+            <div class="spec-list reveal from-left d1">
+              <div class="kv"><span>Save Editor</span><strong>Read &amp; edit active slots</strong></div>
+              <div class="kv"><span>Save Presets</span><strong>Curated story checkpoints</strong></div>
+              <div class="kv"><span>Auto Backups</span><strong>Snapshots before every edit</strong></div>
+              <div class="kv"><span>Keybind Mapper</span><strong>Interactive 3D keyboard</strong></div>
+              <div class="kv"><span>Conflict Alerts</span><strong>Spots overlapping hotkeys</strong></div>
+              <div class="kv"><span>Jason &amp; Lucia</span><strong>Companion controls tab</strong></div>
+              <div class="kv"><span>Slot Inspector</span><strong>View active progress &amp; files</strong></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 05: DISCORD RPC & LIVE LOGS -->
+      <section class="slide wash-pink">
+        <div class="wrap split">
+          <div class="reveal from-left">
+            <span class="slide-num">05 / PRESENCE &amp; LOGS</span>
+            <h2 class="sec-title">Rich Presence &amp;<br>live diagnostics.</h2>
+            <p class="body-copy">
+              Show your live location, vehicle, radio station, and completion percentage on Discord via ViceLua. Inspect <code>mod-loader-last.log</code>, crash traces, and active themes directly inside the app — with the floating rail movable to either side.
+            </p>
+            <div class="spec-list">
+              <div class="kv"><span>Discord RPC</span><strong>Location · Car · Radio · Save %</strong></div>
+              <div class="kv"><span>Privacy Presets</span><strong>Default · Minimal · Max · Streamer</strong></div>
+              <div class="kv"><span>Live Logs</span><strong>Built-in log &amp; crash viewer</strong></div>
+              <div class="kv"><span>One-Click Copy</span><strong>Share crash traces instantly</strong></div>
+              <div class="kv"><span>Telemetry Health</span><strong>Live ViceLua connection status</strong></div>
+              <div class="kv"><span>Layout</span><strong>Left or right floating rail</strong></div>
+              <div class="kv"><span>Themes</span><strong>Liquid Glass + 6 color themes</strong></div>
+            </div>
+          </div>
+          <div class="reveal from-right d1">
+            <div class="rpc-controls" id="rpc-scenes" style="justify-content:flex-end;">
+              <button class="rpc-btn active" data-scene="driving">Driving</button>
+              <button class="rpc-btn" data-scene="on_foot">On Foot</button>
+              <button class="rpc-btn" data-scene="mission">Mission</button>
+              <button class="rpc-btn" data-scene="radio">Radio</button>
+              <button class="rpc-btn" data-scene="menu">Menu</button>
+            </div>
+            <div class="rpc-card">
+              <div class="rpc-head"><span id="rpc-mode-lbl">Playing a Game</span><span id="rpc-preset-lbl">Default Preset</span></div>
+              <div class="rpc-body">
+                <div class="rpc-art">
+                  <img class="main" src="rpc-preview.png" alt="Vice City Discord Rich Presence" />
+                  <img class="mini" src="trophy-art.png" alt="Jason and Lucia" />
+                </div>
+                <div class="rpc-meta">
+                  <strong>Grand Theft Auto VI</strong>
+                  <div id="rpc-line1">Driving Comet7 · Vice City</div>
+                  <div id="rpc-line2">Flash FM · 48.5% Story</div>
+                  <div class="rpc-time" id="rpc-time">42:18 elapsed</div>
+                </div>
+              </div>
+              <span class="rpc-tag" id="rpc-tag">Mac · Apple M5 · WinMac</span>
+            </div>
+            <div class="rpc-controls" id="rpc-presets" style="justify-content:flex-end; margin-top:12px;">
+              <button class="rpc-btn active" data-preset="default">Default</button>
+              <button class="rpc-btn" data-preset="minimal">Minimal</button>
+              <button class="rpc-btn" data-preset="max">Max</button>
+              <button class="rpc-btn" data-preset="streamer">Streamer</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 06: WINMAC PATCHER & ARCH GUARD -->
+      <section class="slide wash-cyan">
+        <div class="wrap split rev">
+          <div class="reveal from-right">
+            <span class="slide-num">06 / PATCHER &amp; SAFETY</span>
+            <h2 class="sec-title">Patches that<br>heal themselves.</h2>
+            <p class="body-copy">
+              Apply WinMac patches right from the Setup Wizard. Whenever a WinMac update overwrites them, Leonida detects it, reapplies the patches, and rebuilds both x86-64 and CrossArch Metal bridges automatically — plus warns pre-launch if <code>winmac.exe</code> is ARM64.
+            </p>
+          </div>
+          <div class="spec-list reveal from-left d1">
+            <div class="kv"><span>Setup Wizard</span><strong>Detects WinMac &amp; game path</strong></div>
+            <div class="kv"><span>Bundled Patches</span><strong>NUI · Mod Filter · Pause · FG</strong></div>
+            <div class="kv"><span>Self-Healing</span><strong>Reapplies patches after updates</strong></div>
+            <div class="kv"><span>Bridge Rebuild</span><strong>Automatic x86-64 &amp; CrossArch</strong></div>
+            <div class="kv"><span>Arch Guard</span><strong>Warns before 0xc000001d crash</strong></div>
+            <div class="kv"><span>Auto-Tuner</span><strong>Chip &amp; RAM starting profile</strong></div>
+            <div class="kv"><span>Safety Reminders</span><strong>VirusTotal prompt on DLLs</strong></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 07: 3x/4x AUTO FG -->
+      <section class="slide wash-coral">
+        <div class="wrap split">
+          <div class="reveal from-left">
+            <span class="slide-num">07 / FRAME GENERATION</span>
+            <div class="fg-readout" id="fg-readout">FG 4x · 100 Hz</div>
+            <p class="body-copy">
+              Includes bundled 3× / 4× Metal bridge support, a live HUD badge, adaptive luma sharpening, and smooth auto-transitioning from 4× to 3× when heavy scenes spike frame times.
+            </p>
+            <button class="btn btn-outline" id="spike-btn">Simulate Frame Spike</button>
+          </div>
+          <div class="reveal from-right d1">
+            <div class="fg-frames">
+              <div class="fg-cell real">Real A</div>
+              <div class="fg-cell gen">Gen 1/4</div>
+              <div class="fg-cell gen">Gen 1/2</div>
+              <div class="fg-cell gen" id="g3">Gen 3/4</div>
+              <div class="fg-cell real">Real B</div>
+            </div>
+            <div class="fg-note" id="fg-note">Steady cadence — 3 generated frames active per interval (38 ms EMA).</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 08: ACHIEVEMENTS & TROPHIES -->
+      <section class="slide wash-violet">
+        <div class="wrap split rev">
+          <div class="reveal from-right">
+            <span class="slide-num">08 / ACHIEVEMENTS</span>
+            <h2 class="sec-title">Xbox or PS5.<br>Your choice.</h2>
+            <p class="body-copy">
+              Pick one platform with isolated progress storage and a switch safeguard. Auto-tracks vehicles, regions, speed, and wanted level via ViceLua, backfills story progress from your save headers, and pops an authentic unlock toast over the game.
+            </p>
+            <div class="hero-btns">
+              <button class="btn btn-solid" id="try-xbox">Preview Xbox Toast</button>
+              <button class="btn btn-outline" id="try-ps5">Preview PS5 Toast</button>
+            </div>
+          </div>
+          <div class="spec-list reveal from-left d1">
+            <div class="kv"><span>Platform Choice</span><strong>Xbox Achievements or PS5 Trophies</strong></div>
+            <div class="kv"><span>Isolated Stores</span><strong>Separate progress + switch warning</strong></div>
+            <div class="kv"><span>Trophy Artwork</span><strong>Top-right PS5 banner with art</strong></div>
+            <div class="kv"><span>Vehicles Driven</span><strong>Live · / 100</strong></div>
+            <div class="kv"><span>Regions Visited</span><strong>Live · / 6</strong></div>
+            <div class="kv"><span>Story Milestones</span><strong>ASAV Header Sync</strong></div>
+            <div class="kv"><span>Global Preview Hotkey</span><strong>Option + Command + A</strong></div>
+          </div>
+        </div>
+      </section>
+      <!-- 09: INTERACTIVE APP UI PREVIEW -->
+      <section class="slide wash-pink" id="app-ui">
+        <div class="wrap">
+          <div class="reveal" style="margin-bottom:28px;">
+            <span class="slide-num">09 / INTERACTIVE APP PREVIEW</span>
+            <h2 class="sec-title">Try the actual UI.</h2>
+            <p class="body-copy" style="margin-bottom:0;">Click sidebar tabs, flip the rail left or right, switch themes, and toggle mods directly inside this interactive preview of Leonida Mod Manager.</p>
+          </div>
+          <div class="mac-app reveal d1" id="mac-app">
+            <div class="mac-titlebar">
+              <div class="mac-dots"><i></i><i></i><i></i></div>
+              <span>Leonida Mod Loader</span>
+              <span style="opacity:0.55;">v2.8</span>
+            </div>
+            <div class="mac-body" id="mac-body">
+              <aside class="mac-rail">
+                <div class="mac-brand">
+                  <div class="mac-logo">L</div>
+                  <div class="mac-brand-txt">
+                    <strong>Leonida</strong>
+                    <span>Ready</span>
+                  </div>
+                  <button class="mac-flip" id="mac-flip" title="Move rail left/right">⇄</button>
+                </div>
+                <div class="mac-grp">PLAY</div>
+                <button class="mac-item active" data-pane="mods"><span>Mods</span><small>3</small></button>
+                <button class="mac-item" data-pane="online"><span>Online</span></button>
+                <button class="mac-item" data-pane="trophies"><span>Achievements</span><small>8/42</small></button>
+                <button class="mac-item" data-pane="scripts"><span>Scripts</span><small>2</small></button>
+                <div class="mac-grp">TUNE</div>
+                <button class="mac-item" data-pane="perf"><span>Performance</span><small>4×</small></button>
+                <div class="mac-grp">SYSTEM</div>
+                <button class="mac-item" data-pane="rpc"><span>RPC</span></button>
+                <div class="mac-swatches" id="mac-swatches">
+                  <button class="sel" data-color="#52b7ff" data-color2="#80e0ff" style="background:linear-gradient(135deg,#47b8ff,#dcf0ff);" title="Liquid Glass"></button>
+                  <button data-color="#2ed1b0" data-color2="#389ef5" style="background:linear-gradient(135deg,#2ed1b0,#389ef5);" title="Electric Teal"></button>
+                  <button data-color="#ff6b8f" data-color2="#ffad47" style="background:linear-gradient(135deg,#ff6b8f,#ffad47);" title="Vice Sunset"></button>
+                  <button data-color="#b884ff" data-color2="#fa70d1" style="background:linear-gradient(135deg,#b884ff,#fa70d1);" title="Amethyst"></button>
+                  <button data-color="#42db8a" data-color2="#2ec7d6" style="background:linear-gradient(135deg,#42db8a,#2ec7d6);" title="Emerald"></button>
+                  <button data-color="#57a8ff" data-color2="#38dbf5" style="background:linear-gradient(135deg,#57a8ff,#38dbf5);" title="Cobalt"></button>
+                  <button data-color="#dce1eb" data-color2="#949ba8" style="background:linear-gradient(135deg,#dce1eb,#949ba8);" title="Graphite"></button>
+                </div>
+                <div class="mac-gamepill">
+                  <strong>GTA VI</strong>
+                  <span>42h 18m played</span>
+                </div>
+                <button class="mac-play" id="mac-play">Play</button>
+                <div class="mac-util">
+                  <span class="u">✦</span><span class="u">⌘</span><span class="u">▤</span><small>v2.8</small>
+                </div>
+              </aside>
+              <div class="mac-canvas">
+                <div class="mac-pane active" id="pane-mods">
+                  <div class="mac-hdr">
+                    <div><h4>Installed Mods</h4><p>Manage plugins, resolve conflicts, and inspect hotkeys.</p></div>
+                    <button class="mac-hbtn">Add Mod…</button>
+                  </div>
+                  <div class="mac-pane-body">
+                    <div class="mac-metrics">
+                      <div class="mac-metric"><small>Total Installed</small><strong>3</strong></div>
+                      <div class="mac-metric"><small>Enabled</small><strong id="mac-en-count">2</strong></div>
+                      <div class="mac-metric"><small>Disabled</small><strong id="mac-dis-count">1</strong></div>
+                    </div>
+                    <div class="mac-card">
+                      <div class="mac-row"><div><strong>ViceHook.dll</strong><small>ASI &amp; ViceLua host · mods/</small></div><button class="mac-toggle on"></button></div>
+                      <div class="mac-row"><div><strong>Kerosene.asi</strong><small>Single-player trainer · mods/</small></div><button class="mac-toggle on"></button></div>
+                      <div class="mac-row"><div><strong>vi_radio.asi</strong><small>Custom radio wheel · Rosetta</small></div><button class="mac-toggle"></button></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="mac-pane" id="pane-scripts">
+                  <div class="mac-hdr"><div><h4>Scripts</h4><p>Manage VISE and ViceLua scripts inside mods/scripts/.</p></div></div>
+                  <div class="mac-pane-body"><div class="mac-card">
+                    <div class="mac-row"><div><strong>lml_rpc</strong><small>Live Discord telemetry (ViceLua)</small></div><button class="mac-toggle on"></button></div>
+                    <div class="mac-row"><div><strong>lml_duo</strong><small>Jason &amp; Lucia companion script</small></div><button class="mac-toggle on"></button></div>
+                  </div></div>
+                </div>
+                <div class="mac-pane" id="pane-online">
+                  <div class="mac-hdr">
+                    <div><h4>Online Mode</h4><p>SixM servers · Story Mode mods park automatically on join.</p></div>
+                    <span class="mac-pill">WKWebView NUI</span>
+                  </div>
+                  <div class="mac-pane-body">
+                    <div class="mac-server-card" id="mac-server-list">
+                      <div class="mac-server-row"><div><strong>Loading FasterMP servers…</strong><small>sixm-servers.vercel.app/api/servers</small></div></div>
+                    </div>
+                    <div style="font-size:10.5px; color:rgba(255,255,255,0.44); margin-top:10px;">
+                      Live FasterMP directory — joining is disabled on the web. Open Leonida Mod Loader.app to connect (Fn+F8 in game).
+                    </div>
+                  </div>
+                </div>
+                <div class="mac-pane" id="pane-trophies">
+                  <div class="mac-hdr"><div><h4>Achievements</h4><p>8 / 42 unlocked · Live ViceLua hook + ASAV save sync.</p></div></div>
+                  <div class="mac-pane-body"><div class="mac-card">
+                    <div class="mac-row"><div><strong>Trust — Breakfast Run</strong><small>Story · Chapter 2</small></div><span class="mac-pill">Unlocked</span></div>
+                    <div class="mac-row"><div><strong>Whip It Good</strong><small>Live telemetry · vehicles driven</small></div><span class="mac-pill">Tracking</span></div>
+                    <div class="mac-row"><div><strong>The Goodtime State</strong><small>Live telemetry · regions visited</small></div><span class="mac-pill">Tracking</span></div>
+                  </div></div>
+                </div>
+                <div class="mac-pane" id="pane-perf">
+                  <div class="mac-hdr"><div><h4>Performance</h4><p>Hardware Auto-Tuner, Essentials &amp; collapsible advanced sections.</p></div></div>
+                  <div class="mac-pane-body"><div class="mac-card">
+                    <div class="mac-row"><div><strong>Output Resolution</strong><small>Balanced render quality</small></div><span class="mac-pill">1664×936</span></div>
+                    <div class="mac-row"><div><strong>Frame Generation</strong><small>Auto-shifts 4× ↔ 3× on spikes</small></div><span class="mac-pill">4× FG</span></div>
+                    <div class="mac-row"><div><strong>Frame Rate Cap</strong><small>Steady cadence</small></div><span class="mac-pill">25 fps</span></div>
+                  </div></div>
+                </div>
+                <div class="mac-pane" id="pane-rpc">
+                  <div class="mac-hdr"><div><h4>Discord Rich Presence</h4><p>Live preview streamed from ViceLua telemetry.</p></div></div>
+                  <div class="mac-pane-body">
+                    <div class="rpc-card" style="margin:0; max-width:390px;">
+                      <div class="rpc-head"><span>Playing a Game</span><span>Live</span></div>
+                      <div class="rpc-body">
+                        <div class="rpc-art">
+                          <img class="main" src="rpc-preview.png" alt="Vice City RPC" />
+                          <img class="mini" src="trophy-art.png" alt="Jason and Lucia" />
+                        </div>
+                        <div class="rpc-meta">
+                          <strong>Grand Theft Auto VI</strong>
+                          <div>Driving Comet7 · Vice City</div>
+                          <div>Flash FM · 48.5% Story</div>
+                          <div class="rpc-time">42:18 elapsed</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ==================== TAB: SUPPORTED MODS ==================== -->
+    <div class="tab-page" id="tab-mods">
+      <div class="page-pad wrap">
+        <div class="eyebrow">Compatibility &amp; Featured Integrations</div>
+        <h2 class="sec-title">Supported Mods.</h2>
+        <p class="body-copy">Almost every standard Windows mod is supported on WinMac — except D3D12 shader/graphics mods. Below are the featured integrations with one-click download and Mac-safe configuration inside Leonida.</p>
+
+        <div class="mods-table">
+          <div class="mod-row">
+            <div>
+              <div class="mod-name">Kerosene Trainer</div>
+              <div class="mod-file">kerosene.asi</div>
+            </div>
+            <div class="mod-host">ViceHook Host</div>
+            <div class="mod-desc">Single-player trainer with weapon spawning, wardrobe, themes, restricted area toggles, and persistent options via ViceHook's VISE ABI host. Pairs with ViceHook.dll and SDL3.dll.</div>
+            <a class="mod-link" href="https://github.com/ACDevkit/Kerosene" target="_blank" rel="noopener">GitHub ↗</a>
+          </div>
+          <div class="mod-row">
+            <div>
+              <div class="mod-name">Wavestar Radio (vi_radio)</div>
+              <div class="mod-file">vi_radio.asi</div>
+            </div>
+            <div class="mod-host">ViceHook · Rosetta</div>
+            <div class="mod-desc">Adds custom streaming stations to the in-game radio wheel. Leonida automatically writes a macOS-safe <code>vi_radio.toml</code> (<code>auto_update = false</code>) to prevent winhttp/secur32 crashes.</div>
+            <a class="mod-link" href="https://github.com/c4k3ss/GTA-VI-Spotify-Radio" target="_blank" rel="noopener">GitHub ↗</a>
+          </div>
+          <div class="mod-row">
+            <div>
+              <div class="mod-name">VISE &amp; ViceLua Scripts</div>
+              <div class="mod-file">mods/scripts/*.luau · *.lua</div>
+            </div>
+            <div class="mod-host">Built-in Scripts Tab</div>
+            <div class="mod-desc">Drop Luau/Lua scripts and script packages straight into <code>mods/scripts/</code>. Enable, disable, and manage them cleanly without digging through Finder.</div>
+            <a class="mod-link" href="https://github.com/maxzlikescode/Leonida-Mods-Manager-macOS" target="_blank" rel="noopener">Docs →</a>
+          </div>
+          <div class="mod-row">
+            <div>
+              <div class="mod-name">SixM / Online Mode</div>
+              <div class="mod-file">sixm.dll · sixm_host.dll</div>
+            </div>
+            <div class="mod-host">WKWebView NUI</div>
+            <div class="mod-desc">Join multiplayer servers with native in-game Web UI rendering. Leonida automatically parks Story Mode mods when launching Online to avoid conflicts.</div>
+            <a class="mod-link" href="https://github.com/maxzlikescode/Leonida-Mods-Manager-macOS" target="_blank" rel="noopener">Learn →</a>
+          </div>
+          <div class="mod-row">
+            <div>
+              <div class="mod-name">Standard .ASI / .DLL Mods</div>
+              <div class="mod-file">mods/*.asi · mods/plugins/*.dll</div>
+            </div>
+            <div class="mod-host">Auto-Scanned x64</div>
+            <div class="mod-desc">Drop any third-party mod archive or folder (incl. GameBanana downloads) to run compatibility checks before installing. D3D12-dependent mods are excluded.</div>
+            <a class="mod-link" href="https://gamebanana.com" target="_blank" rel="noopener">Browse ↗</a>
+          </div>
+        </div>
+
+        <div class="compat-note">
+          <strong>Safety note:</strong> Always scan third-party <code>.dll</code> and <code>.asi</code> files on VirusTotal before installing. Leonida checks structure and x64 compatibility — it is not a malware scanner.
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== TAB: ONLINE ==================== -->
+    <div class="tab-page" id="tab-online">
+      <div class="page-pad wrap">
+        <div class="eyebrow">FasterMP (SixM) · Live Server Directory</div>
+        <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:20px; flex-wrap:wrap; margin-bottom:16px;">
+          <div>
+            <h2 class="sec-title" style="margin-bottom:8px;">Online Servers.</h2>
+            <p class="body-copy" style="margin-bottom:0;" id="online-subtitle">Loading live FasterMP servers from <code>sixm-servers.vercel.app</code>…</p>
+          </div>
+          <div style="display:flex; gap:10px; align-items:center;">
+            <input id="online-search" type="search" placeholder="Filter servers…" style="padding:10px 14px; background:rgba(255,255,255,0.06); border:1px solid var(--line); color:var(--ink); border-radius:4px; font-size:13px; outline:none; min-width:200px;" />
+            <button class="btn btn-outline" id="online-refresh" style="padding:10px 18px;">Refresh</button>
+          </div>
+        </div>
+
+        <div class="mac-server-card" id="online-server-list" style="max-width:100%; padding:8px 22px; margin-top:20px;">
+          <div class="mac-server-row" style="padding:20px 0;">
+            <div><strong>Connecting to FasterMP directory…</strong><small>Fetching live server list…</small></div>
+          </div>
+        </div>
+
+        <div class="compat-note" style="margin-top:24px;">
+          <strong>Safe separation:</strong> Joining is disabled in this web preview — open <strong>Leonida Mod Loader.app</strong> to accept the Online Server Rules and launch into FasterMP (<code>Fn+F8</code> opens the in-game menu). Story Mode mods are automatically disabled while playing online.
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== TAB: AUTO-TUNER ==================== -->
+    <div class="tab-page" id="tab-tuner">
+      <div class="page-pad wrap">
+        <div class="eyebrow">Hardware Auto-Tuner · Browser Detection</div>
+        <h2 class="sec-title">Tuned to your Mac.</h2>
+        <p class="body-copy">We read your GPU renderer via WebGL and browser hardware hints to pre-select your best starting settings for WinMac. Adjust chip or RAM below anytime.</p>
+
+        <div class="detect-box" id="detect-box">
+          <strong>Detected:</strong> <span id="detect-text">Scanning your browser hardware…</span>
+        </div>
+
+        <div class="tuner-grid">
+          <div>
+            <div style="font-size:11px; letter-spacing:0.14em; color:var(--dim); text-transform:uppercase;">Apple Silicon Chip</div>
+            <div class="seg" id="wt-chips">
+              <button data-chip="M1">M1</button>
+              <button data-chip="M2">M2</button>
+              <button data-chip="M3">M3</button>
+              <button data-chip="M4">M4</button>
+              <button class="active" data-chip="M5">M5</button>
+            </div>
+            <div style="font-size:11px; letter-spacing:0.14em; color:var(--dim); text-transform:uppercase;">Unified Memory</div>
+            <div class="seg" id="wt-rams">
+              <button class="active" data-ram="16">16 GB</button>
+              <button data-ram="24">24 GB</button>
+              <button data-ram="32">32+ GB</button>
+            </div>
+            <button class="btn btn-outline" id="wt-redetect">Re-detect My Mac</button>
+          </div>
+          <div class="spec-list">
+            <div class="kv"><span>Profile</span><strong id="wt-label">M5 · 16 GB Tuned</strong></div>
+            <div class="kv"><span>Output Resolution</span><strong id="wt-res">1664×936</strong></div>
+            <div class="kv"><span>Render Quality</span><strong id="wt-render">Balanced (58%)</strong></div>
+            <div class="kv"><span>Frame Generation</span><strong id="wt-fg">4× FG (Fast flow)</strong></div>
+            <div class="kv"><span>Frame Rate Cap</span><strong id="wt-fps">30 fps</strong></div>
+            <div class="kv"><span>Memory Preset</span><strong id="wt-mem">16 GB + Shader Spill</strong></div>
+            <div class="kv"><span>Note</span><strong id="wt-note" style="font-weight:400; color:var(--muted); max-width:260px;">Exact unified RAM is private in Safari/Chrome — pick yours if needed.</strong></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== TAB: SETUP ==================== -->
+    <div class="tab-page" id="tab-setup">
+      <div class="page-pad wrap">
+        <div class="eyebrow">Installation Guide · WinMac Only</div>
+        <h2 class="sec-title">Set up in three steps.</h2>
+        <p class="body-copy">Leonida Mod Manager runs exclusively with <a href="https://github.com/sahib453/WinMac" target="_blank" rel="noopener" style="color:var(--aqua);">WinMac</a>. Make sure your Mac meets the requirements below before building.</p>
+
+        <div class="setup-progress-wrap">
+          <div class="setup-progress-head">
+            <span>Interactive Setup Checklist</span>
+            <strong id="setup-pct">0 / 4 Ready</strong>
+          </div>
+          <div class="setup-progress-track"><div class="setup-progress-fill" id="setup-fill"></div></div>
+          <div style="margin-top:10px;">
+            <div class="check-row" data-check><div class="check-box"></div><span>Apple Silicon Mac (M1 or newer) running macOS 15+</span></div>
+            <div class="check-row" data-check><div class="check-box"></div><span>Working WinMac install containing <code>.winmac-root</code></span></div>
+            <div class="check-row" data-check><div class="check-box"></div><span>Xcode Command Line Tools installed (<code>xcode-select --install</code>)</span></div>
+            <div class="check-row" data-check><div class="check-box"></div><span>Leonida folder placed inside WinMac &amp; built via <code>Build Mod Loader.command</code></span></div>
+          </div>
+        </div>
+
+        <div class="setup-grid">
+          <div class="step-col">
+            <span class="slide-num">STEP 01</span>
+            <h3>Install CLI Tools</h3>
+            <p>Install Apple's command line compiler tools once in Terminal.</p>
+            <div class="cmd"><code>xcode-select --install</code><button data-copy="xcode-select --install">Copy</button></div>
+          </div>
+          <div class="step-col">
+            <span class="slide-num">STEP 02</span>
+            <h3>Place &amp; Build</h3>
+            <p>Drop the extracted folder inside your WinMac directory and run the builder script.</p>
+            <div class="cmd"><code>bash "Build Mod Loader.command"</code><button data-copy='bash "Build Mod Loader.command"'>Copy</button></div>
+          </div>
+          <div class="step-col">
+            <span class="slide-num">STEP 03</span>
+            <h3>Wizard &amp; Play</h3>
+            <p>Open the app, locate your game executable, apply patches, and press Play.</p>
+            <div class="cmd"><code>open "Leonida Mod Loader.app"</code><button data-copy='open "Leonida Mod Loader.app"'>Copy</button></div>
+          </div>
+        </div>
+
+        <pre class="tree">WinMac/
+├── .winmac-root              (required — Leonida looks for this)
+├── setup.sh
+├── tools/
+└── Leonida-Mod-Loader/
+    ├── Build Mod Loader.command
+    └── Leonida Mod Loader.app   (created after Step 2)</pre>
+        <div class="compat-note" style="margin-top:24px;">
+          <strong>First launch:</strong> The Setup Wizard auto-detects your game path from WinMac, checks your <code>winmac.exe</code> architecture, and applies your chosen patches automatically.
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== TAB: FAQ ==================== -->
+    <div class="tab-page" id="tab-faq">
+      <div class="page-pad wrap">
+        <div class="eyebrow">Frequently Asked Questions</div>
+        <h2 class="sec-title">Quick answers.</h2>
+        <div class="faq-list">
+          <div class="faq-item open">
+            <button class="faq-q">Does this work without WinMac?<span class="plus">+</span></button>
+            <div class="faq-a">No — Leonida Mod Manager runs with <strong>WinMac only</strong>. Install and verify WinMac first, then drop the Leonida folder inside your WinMac directory containing <code>.winmac-root</code>.</div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q">A mod doesn't work or crashes the game — what should I check?<span class="plus">+</span></button>
+            <div class="faq-a">First, make sure it's an x64 mod (not a D3D12 graphics mod) and that any required host like <code>ViceHook.dll</code> is enabled. Toggle mods off in place to find the culprit, then open <strong>Live Logs</strong> to check <code>bench-logs/mod-loader-last.log</code> for the exact error.</div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q">Which mods are supported?<span class="plus">+</span></button>
+            <div class="faq-a">Almost every standard Windows mod (<code>.zip</code>, <code>.dll</code>, <code>.asi</code>, folders) and VISE/ViceLua script works, except D3D12-dependent mods. Check the <strong>Supported Mods</strong> tab for featured integrations with Mac-safe setup.</div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q">Are mods scanned for malware?<span class="plus">+</span></button>
+            <div class="faq-a">No. The built-in analyzer checks x64 compatibility and folder structure only — it is not a malware scanner. Always scan downloaded mod files on VirusTotal and only install mods from authors you trust.</div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q">Can I use Story Mode mods in Online Mode?<span class="plus">+</span></button>
+            <div class="faq-a">No — Leonida automatically parks and disables Story Mode mods whenever you join an Online server so both modes stay clean and conflict-free.</div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q">What if the game stays black or stops showing mods after a WinMac update?<span class="plus">+</span></button>
+            <div class="faq-a">Open Leonida Mod Manager — it automatically detects when a WinMac update overwrites patches, reapplies them, and rebuilds the bridges. If the screen stays black, check <strong>Settings → Logs</strong> or disable Retina backing in Performance settings.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== TAB: CONTACT ==================== -->
+    <div class="tab-page" id="tab-contact">
+      <div class="page-pad wrap">
+        <div class="eyebrow">Community &amp; Support</div>
+        <h2 class="sec-title">Ways to reach out.</h2>
+        <p class="body-copy">Report bugs, share ideas, check releases, or contribute directly on GitHub.</p>
+        <div class="contact-grid">
+          <a class="contact-link" href="https://github.com/maxzlikescode/Leonida-Mods-Manager-macOS/issues" target="_blank" rel="noopener">
+            <small>Bug Reports &amp; Ideas</small>
+            <strong>GitHub Issues →</strong>
+            <p>Attach your log from Live Logs or <code>bench-logs/mod-loader-last.log</code> along with your Mac chip and RAM.</p>
+          </a>
+          <a class="contact-link" href="https://github.com/maxzlikescode/Leonida-Mods-Manager-macOS/releases" target="_blank" rel="noopener">
+            <small>Updates &amp; Changelogs</small>
+            <strong>GitHub Releases →</strong>
+            <p>Download the latest source release and read detailed notes for every version.</p>
+          </a>
+          <a class="contact-link" href="https://github.com/maxzlikescode/Leonida-Mods-Manager-macOS" target="_blank" rel="noopener">
+            <small>Source Code &amp; PRs</small>
+            <strong>Repository →</strong>
+            <p>Browse the SwiftUI source code, bundled WinMac patches, or open a pull request.</p>
+          </a>
+          <a class="contact-link" href="https://x.com/maxz_suspended" target="_blank" rel="noopener">
+            <small>Updates &amp; Direct Contact</small>
+            <strong>maxz on X →</strong>
+            <p>Follow development updates, previews, or reach out directly on X / Twitter.</p>
+          </a>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    <span>Leonida Mod Manager · WinMac Only · GPL-3.0-or-later</span>
+    <span>Built for <a href="https://github.com/sahib453/WinMac" target="_blank" rel="noopener">WinMac</a> · Apple Silicon macOS</span>
+  </footer>
+  <div id="slide-dots" class="visible" aria-label="Slide navigation"></div>
+  <button id="to-top" title="Back to top">↑</button>
+
+  <script>
+    // Tab switching
+    const switchTab = (name) => {
+      document.querySelectorAll(".tab-page").forEach((p) => p.classList.toggle("active", p.id === `tab-${name}`));
+      document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+    document.querySelectorAll("[data-tab]").forEach((el) => el.addEventListener("click", (e) => {
+      e.preventDefault(); switchTab(el.dataset.tab);
+    }));
+
+    // FAQ accordion
+    document.querySelectorAll(".faq-q").forEach((btn) => btn.addEventListener("click", () => {
+      btn.parentElement.classList.toggle("open");
+    }));
+
+    // Scroll progress bar, sticky header, back-to-top, slide dots, and hero exit parallax
+    const bar = document.getElementById("progress-bar");
+    const hdr = document.querySelector("header");
+    const toTop = document.getElementById("to-top");
+    const dotsWrap = document.getElementById("slide-dots");
+    const heroGrid = document.getElementById("hero-grid");
+    const slides = Array.from(document.querySelectorAll("#tab-overview section.slide"));
+    slides.forEach((s, i) => {
+      const b = document.createElement("button");
+      b.title = `Slide ${i + 1}`;
+      b.addEventListener("click", () => s.scrollIntoView({ behavior: "smooth" }));
+      dotsWrap.appendChild(b);
+    });
+    const dotBtns = Array.from(dotsWrap.querySelectorAll("button"));
+    const dotIO = new IntersectionObserver((entries) => {
+      entries.forEach((en) => {
+        if (en.isIntersecting) {
+          const idx = slides.indexOf(en.target);
+          dotBtns.forEach((d, i) => d.classList.toggle("active", i === idx));
+        }
+      });
+    }, { threshold: 0.45 });
+    slides.forEach((s) => dotIO.observe(s));
+    toTop.addEventListener("click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
+
+    window.addEventListener("scroll", () => {
+      const sy = window.scrollY;
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      bar.style.transform = `scaleX(${max > 0 ? Math.min(sy / max, 1) : 0})`;
+      hdr.classList.toggle("scrolled", sy > 40);
+      toTop.classList.toggle("show", sy > 480);
+      const onOverview = document.getElementById("tab-overview").classList.contains("active");
+      dotsWrap.classList.toggle("visible", onOverview);
+      if (!onOverview) return;
+      const p = Math.min(sy / 640, 1);
+      heroGrid.style.opacity = String(1 - p * 0.9);
+      heroGrid.style.transform = `translateY(${p * -52}px) scale(${1 - p * 0.04})`;
+    }, { passive: true });
+
+    // Reveal observer
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((en) => { if (en.isIntersecting) en.target.classList.add("in"); });
+    }, { threshold: 0.16 });
+    document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
+
+    // Live GitHub metadata
+    (async () => {
+      const repo = "maxzlikescode/Leonida-Mods-Manager-macOS";
+      try {
+        const [r, rels] = await Promise.all([
+          fetch(`https://api.github.com/repos/${repo}`).then((x) => x.json()),
+          fetch(`https://api.github.com/repos/${repo}/releases`).then((x) => x.json()),
+        ]);
+        if (r.stargazers_count != null) document.getElementById("gh-stars").textContent = r.stargazers_count;
+        if (Array.isArray(rels) && rels.length) {
+          const latest = rels[0];
+          if (latest.tag_name) {
+            document.getElementById("nav-ver").textContent = latest.tag_name;
+            document.getElementById("live-pill").textContent = `WinMac Only · Release ${latest.tag_name}`;
+          }
+          if (latest.html_url) document.getElementById("download-btn").href = latest.html_url;
+          let sum = 0;
+          rels.forEach((x) => (x.assets || []).forEach((a) => sum += a.download_count || 0));
+          document.getElementById("gh-dl").textContent = sum.toLocaleString();
+        }
+      } catch (_) {}
+    })();
+
+    // Auto FG simulation
+    let fgTimer;
+    document.getElementById("spike-btn").addEventListener("click", () => {
+      const r = document.getElementById("fg-readout"), g3 = document.getElementById("g3"), n = document.getElementById("fg-note");
+      clearTimeout(fgTimer);
+      r.textContent = "FG 3x · 75 Hz"; r.classList.add("down"); g3.classList.add("dropped");
+      n.textContent = "Silently swapping to 3× for some time due to detected frame time spike (56 ms).";
+      fgTimer = setTimeout(() => {
+        r.textContent = "FG 4x · 100 Hz"; r.classList.remove("down"); g3.classList.remove("dropped");
+        n.textContent = "Steady cadence — 3 generated frames active per interval (38 ms EMA).";
+      }, 3600);
+    });
+
+    // Toast previews
+    let t1, t2, t3, tp;
+    document.getElementById("try-xbox").addEventListener("click", () => {
+      const el = document.getElementById("xbox-toast");
+      clearTimeout(t1); clearTimeout(t2); clearTimeout(t3);
+      el.classList.remove("pop", "expand"); void el.offsetWidth;
+      el.classList.add("pop");
+      t1 = setTimeout(() => el.classList.add("expand"), 280);
+      t2 = setTimeout(() => el.classList.remove("expand"), 3500);
+      t3 = setTimeout(() => el.classList.remove("pop"), 3900);
+    });
+    document.getElementById("try-ps5").addEventListener("click", () => {
+      const el = document.getElementById("ps5-toast");
+      clearTimeout(tp);
+      el.classList.remove("show"); void el.offsetWidth;
+      el.classList.add("show");
+      tp = setTimeout(() => el.classList.remove("show"), 3700);
+    });
+
+    // Copy buttons
+    document.querySelectorAll(".cmd button").forEach((b) => b.addEventListener("click", () => {
+      navigator.clipboard.writeText(b.dataset.copy);
+      const prev = b.textContent; b.textContent = "Copied ✓";
+      setTimeout(() => b.textContent = prev, 1400);
+    }));
+
+    // Subtle click ripple on primary buttons & tabs
+    document.addEventListener("click", (e) => {
+      const btn = e.target.closest(".btn, .w-enter, .rpc-btn, .mac-play");
+      if (!btn) return;
+      const r = btn.getBoundingClientRect();
+      const size = Math.max(r.width, r.height) * 0.65;
+      const span = document.createElement("span");
+      span.className = "ripple";
+      span.style.width = span.style.height = `${size}px`;
+      span.style.left = `${e.clientX - r.left - size / 2}px`;
+      span.style.top = `${e.clientY - r.top - size / 2}px`;
+      btn.appendChild(span);
+      setTimeout(() => span.remove(), 620);
+    });
+
+    // Interactive Setup Checklist progress bar
+    const checks = document.querySelectorAll("[data-check]");
+    const fill = document.getElementById("setup-fill");
+    const pct = document.getElementById("setup-pct");
+    checks.forEach((row) => row.addEventListener("click", () => {
+      row.classList.toggle("done");
+      row.querySelector(".check-box").textContent = row.classList.contains("done") ? "✓" : "";
+      const done = document.querySelectorAll("[data-check].done").length;
+      fill.style.width = `${(done / checks.length) * 100}%`;
+      pct.textContent = `${done} / ${checks.length} Ready`;
+    }));
+
+    // Live FasterMP (SixM) server directory (same API as OnlineView.swift)
+    let liveServers = [];
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const modeLabel = (s) => (typeof s.mode === "string" ? s.mode : (s.mode?.label || s.mode?.file || "Online"));
+    const playerCount = (s) => {
+      if (typeof s.count === "number") return s.count;
+      if (Array.isArray(s.players)) return s.players.length;
+      if (typeof s.players === "number") return s.players;
+      return 0;
+    };
+    const maxPlayers = (s) => Number(s.max_players ?? s.maxPlayers ?? 0) || 0;
+    const renderServers = () => {
+      const q = (document.getElementById("online-search")?.value || "").trim().toLowerCase();
+      const shown = liveServers
+        .filter((s) => {
+          if (!q) return true;
+          const hay = `${s.name || s.title || ""} ${s.description || ""} ${modeLabel(s)}`.toLowerCase();
+          return hay.includes(q);
+        })
+        .sort((a, b) => playerCount(b) - playerCount(a));
+      const sub = document.getElementById("online-subtitle");
+      if (sub) sub.textContent = liveServers.length ? `${shown.length} of ${liveServers.length} live FasterMP servers shown (joining disabled on web).` : "Unable to load live FasterMP servers in this browser (CORS or offline). Open Leonida Mod Loader.app to view live servers.";
+
+      const rowHTML = (s, compact) => {
+        const name = esc(s.name || s.title || "Unnamed Server");
+        const desc = esc(s.description || "");
+        const meta = `${esc(modeLabel(s))}${s.region ? " · " + esc(s.region) : ""}${desc && !compact ? " · " + desc : ""}`;
+        const pCnt = playerCount(s);
+        const mCnt = maxPlayers(s);
+        const cnt = `${pCnt}${mCnt ? " / " + mCnt : ""} players`;
+        return `<div class="mac-server-row" style="${compact ? "" : "padding:16px 0;"}">
+          <div class="mac-server-info"><strong style="${compact ? "font-size:12.5px;" : "font-size:14px;"}">${name}</strong><small>${meta}</small></div>
+          <div class="mac-server-meta">
+            <span>${compact ? `${pCnt}/${mCnt || "?"}` : cnt}</span>
+            <button class="mac-join-disabled" disabled title="Join inside Leonida Mod Loader.app">Join</button>
+          </div>
+        </div>`;
+      };
+
+      const full = document.getElementById("online-server-list");
+      const mini = document.getElementById("mac-server-list");
+      if (full) full.innerHTML = shown.length ? shown.map((s) => rowHTML(s, false)).join("") : `<div class="mac-server-row" style="padding:20px 0;"><div><strong>No servers found</strong><small>Try clearing your filter or open Leonida Mod Loader.app.</small></div></div>`;
+      if (mini) mini.innerHTML = liveServers.length ? liveServers.slice(0, 4).map((s) => rowHTML(s, true)).join("") : `<div class="mac-server-row"><div><strong>Live directory unavailable</strong><small>Open Leonida Mod Loader.app to browse FasterMP servers.</small></div></div>`;
+    };
+    const fetchServers = async () => {
+      try {
+        const res = await fetch("https://sixm-servers.vercel.app/api/servers");
+        const data = await res.json();
+        liveServers = Array.isArray(data) ? data : (data.servers || []);
+      } catch (_) {
+        liveServers = [];
+      }
+      renderServers();
+    };
+    fetchServers();
+    document.getElementById("online-search")?.addEventListener("input", renderServers);
+    document.getElementById("online-refresh")?.addEventListener("click", fetchServers);
+
+    // ===== SECRET INTERACTIVE EASTER EGGS =====
+    // 1. Click "LEONIDA" brand 5x (with instant pulse feedback) to toggle Vice Overdrive + secret Xbox toast
+    let brandClicks = 0, brandTimer;
+    const brandEl = document.querySelector(".brand");
+    brandEl.addEventListener("click", (e) => {
+      e.stopPropagation();
+      brandClicks++;
+      brandEl.style.transform = `scale(${1 + brandClicks * 0.04})`;
+      setTimeout(() => { brandEl.style.transform = ""; }, 180);
+      clearTimeout(brandTimer);
+      brandTimer = setTimeout(() => { brandClicks = 0; }, 2500);
+      if (brandClicks >= 5) {
+        brandClicks = 0;
+        const on = document.body.classList.toggle("overdrive");
+        const el = document.getElementById("xbox-toast");
+        el.querySelector(".xb-copy strong").textContent = on
+          ? "G 50 – Vice Overdrive Unlocked"
+          : "G 10 – Back to Twilight";
+        el.classList.remove("pop", "expand"); void el.offsetWidth;
+        el.classList.add("pop");
+        setTimeout(() => el.classList.add("expand"), 240);
+        setTimeout(() => el.classList.remove("expand"), 3200);
+        setTimeout(() => el.classList.remove("pop"), 3600);
+      }
+    });
+
+    // 2. Click "v2.8" in nav to toggle live release notes popover
+    const verBtn = document.getElementById("nav-ver");
+    const verPop = document.getElementById("ver-pop");
+    verBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      verPop.classList.toggle("open");
+    });
+    document.addEventListener("click", () => verPop.classList.remove("open"));
+
+    // 3. Konami code -> Secret PS5 Platinum Trophy toast
+    const konami = ["ArrowUp","ArrowUp","ArrowDown","ArrowDown","ArrowLeft","ArrowRight","ArrowLeft","ArrowRight","b","a"];
+    let ki = 0;
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") document.getElementById("ver-pop")?.classList.remove("open");
+      if (e.key.toLowerCase() === konami[ki].toLowerCase()) {
+        ki++;
+        if (ki === konami.length) {
+          ki = 0;
+          const p = document.getElementById("ps5-toast");
+          p.querySelector("strong").textContent = "Vice Got a Price!";
+          p.querySelector("small").textContent = "Platinum Trophy earned!";
+          p.classList.remove("show"); void p.offsetWidth;
+          p.classList.add("show");
+          document.body.classList.add("overdrive");
+          setTimeout(() => p.classList.remove("show"), 4200);
+        }
+      } else {
+        ki = 0;
+      }
+    });
+
+    // Click any spec row (.kv) to highlight / pulse it
+    document.addEventListener("click", (e) => {
+      const row = e.target.closest(".kv");
+      if (!row) return;
+      row.classList.toggle("lit");
+    });
+
+    // ===== HARDWARE AUTO-TUNER (auto-detects GPU chip & cores via WebGL) =====
+    let wtChip = "M5", wtRam = 16;
+    const renderWebTune = () => {
+      let label, res, render = "Balanced (58%)", fg, fps = "30 fps", mem;
+      if (wtChip === "M5") {
+        if (wtRam === 16) { label = "M5 · 16 GB Tuned"; res = "1664×936"; fg = "4× FG (Fast flow)"; mem = "16 GB + Shader Spill"; }
+        else { label = `M5 · ${wtRam === 24 ? "24" : "32+"} GB Tuned`; res = "1920×1080"; fg = "4× FG (Fast flow)"; mem = wtRam === 24 ? "16 GB + Full Tex" : "Full Detail"; }
+      } else if (wtChip === "M4" || wtChip === "M3") {
+        if (wtRam === 16) { label = `${wtChip} · 16 GB Tuned`; res = "1280×720"; fg = "2× MetalFX FG"; mem = "16 GB + Governor"; }
+        else { label = `${wtChip} · ${wtRam === 24 ? "24" : "32+"} GB Tuned`; res = wtRam === 32 ? "1920×1080" : "1664×936"; fg = "2× MetalFX FG"; mem = "Full Texture Detail"; }
+      } else {
+        label = `${wtChip} · Tuned`; res = "1280×720"; fg = "2× MetalFX FG"; mem = "Memory-Safe + Spill";
+      }
+      document.getElementById("wt-label").textContent = label;
+      document.getElementById("wt-res").textContent = res;
+      document.getElementById("wt-render").textContent = render;
+      document.getElementById("wt-fg").textContent = fg;
+      document.getElementById("wt-fps").textContent = fps;
+      document.getElementById("wt-mem").textContent = mem;
+      document.querySelectorAll("#wt-chips button").forEach((b) => b.classList.toggle("active", b.dataset.chip === wtChip));
+      document.querySelectorAll("#wt-rams button").forEach((b) => b.classList.toggle("active", Number(b.dataset.ram) === wtRam));
+    };
+    const detectMac = () => {
+      let gpu = "Unknown GPU";
+      try {
+        const c = document.createElement("canvas");
+        const gl = c.getContext("webgl") || c.getContext("experimental-webgl");
+        if (gl) {
+          const ext = gl.getExtension("WEBGL_debug_renderer_info");
+          if (ext) gpu = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || gpu;
+        }
+      } catch (_) {}
+      const match = gpu.match(/M([1-5])/i);
+      if (match) wtChip = `M${match[1]}`;
+      const dm = navigator.deviceMemory;
+      if (dm) wtRam = dm >= 24 ? 32 : (dm >= 16 ? 16 : 16);
+      const cores = navigator.hardwareConcurrency ? `${navigator.hardwareConcurrency} cores` : "cores hidden";
+      const ramTxt = dm ? `~${dm} GB reported` : "RAM hidden by browser";
+      document.getElementById("detect-text").textContent = `${gpu} · ${cores} · ${ramTxt} → pre-selected ${wtChip} (${wtRam} GB).`;
+      renderWebTune();
+    };
+    detectMac();
+    document.getElementById("wt-redetect").addEventListener("click", detectMac);
+    document.querySelectorAll("#wt-chips button").forEach((b) => b.addEventListener("click", () => { wtChip = b.dataset.chip; renderWebTune(); }));
+    document.querySelectorAll("#wt-rams button").forEach((b) => b.addEventListener("click", () => { wtRam = Number(b.dataset.ram); renderWebTune(); }));
+
+    // Interactive Mac App mockup controls
+    document.querySelectorAll(".mac-item").forEach((btn) => btn.addEventListener("click", () => {
+      document.querySelectorAll(".mac-item").forEach((x) => x.classList.remove("active"));
+      document.querySelectorAll(".mac-pane").forEach((p) => p.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById(`pane-${btn.dataset.pane}`).classList.add("active");
+    }));
+    document.querySelectorAll(".mac-toggle").forEach((t) => t.addEventListener("click", () => {
+      t.classList.toggle("on");
+      const en = document.querySelectorAll("#pane-mods .mac-toggle.on").length;
+      const dis = document.querySelectorAll("#pane-mods .mac-toggle").length - en;
+      document.getElementById("mac-en-count").textContent = en;
+      document.getElementById("mac-dis-count").textContent = dis;
+    }));
+    document.getElementById("mac-flip").addEventListener("click", () => {
+      document.getElementById("mac-body").classList.toggle("rail-right");
+    });
+    document.querySelectorAll("#mac-swatches button").forEach((sw) => sw.addEventListener("click", () => {
+      document.querySelectorAll("#mac-swatches button").forEach((x) => x.classList.remove("sel"));
+      sw.classList.add("sel");
+      const app = document.getElementById("mac-app");
+      app.style.setProperty("--app-accent", sw.dataset.color);
+      app.style.setProperty("--app-accent2", sw.dataset.color2 || sw.dataset.color);
+    }));
+    document.getElementById("mac-play").addEventListener("click", (e) => {
+      const b = e.currentTarget;
+      b.textContent = "Launching WinMac…";
+      setTimeout(() => b.textContent = "Play", 1800);
+    });
+
+    // Interactive Discord RPC scene & preset toggles
+    let rpcScene = "driving", rpcPreset = "default";
+    const rpcScenes = {
+      driving: { mode: "Playing a Game", l1: "Driving Comet7 · Vice City", l2: "Flash FM · 48.5% Story", t: "42:18 elapsed" },
+      on_foot: { mode: "Playing a Game", l1: "Exploring Starfish Island", l2: "Jason · On Foot · 1★ Wanted", t: "42:18 elapsed" },
+      mission: { mode: "Playing a Game", l1: "Mission: Dubious Provenance", l2: "Chapter 3 · 48.5% Story", t: "12:04 in mission" },
+      radio:   { mode: "Listening to Radio", l1: "Flash FM · Vice City", l2: "Streaming via ViceLua", t: "01:42 / 03:28" },
+      menu:    { mode: "Playing a Game", l1: "Paused · In Menu", l2: "Vice City · 48.5% Story", t: "42:18 elapsed" },
+    };
+    const renderRPC = () => {
+      const s = rpcScenes[rpcScene];
+      document.getElementById("rpc-mode-lbl").textContent = s.mode;
+      document.getElementById("rpc-preset-lbl").textContent = rpcPreset.charAt(0).toUpperCase() + rpcPreset.slice(1) + " Preset";
+      if (rpcPreset === "minimal") {
+        document.getElementById("rpc-line1").textContent = "In Vice City";
+        document.getElementById("rpc-line2").textContent = "";
+      } else if (rpcPreset === "streamer") {
+        document.getElementById("rpc-line1").textContent = s.l1.replace("Starfish Island", "Leonida");
+        document.getElementById("rpc-line2").textContent = "Stream Safe Mode";
+      } else if (rpcPreset === "max") {
+        document.getElementById("rpc-line1").textContent = s.l1 + " · 72 mph";
+        document.getElementById("rpc-line2").textContent = s.l2 + " · Clear · 17:39";
+      } else {
+        document.getElementById("rpc-line1").textContent = s.l1;
+        document.getElementById("rpc-line2").textContent = s.l2;
+      }
+      document.getElementById("rpc-time").textContent = s.t;
+    };
+    document.querySelectorAll("#rpc-scenes .rpc-btn").forEach((b) => b.addEventListener("click", () => {
+      document.querySelectorAll("#rpc-scenes .rpc-btn").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active"); rpcScene = b.dataset.scene; renderRPC();
+    }));
+    document.querySelectorAll("#rpc-presets .rpc-btn").forEach((b) => b.addEventListener("click", () => {
+      document.querySelectorAll("#rpc-presets .rpc-btn").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active"); rpcPreset = b.dataset.preset; renderRPC();
+    }));
+  </script>
+  <script src="polish.js" defer></script>
+</body>
+</html>
