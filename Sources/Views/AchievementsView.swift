@@ -25,13 +25,26 @@ enum AchievementTier: String {
     case silver = "Silver"
     case bronze = "Bronze"
 
-    var color: Color {
+    func displayName(for platform: AchievementPlatform) -> String {
         switch self {
-        case .mythic: return Color(red: 0.72, green: 0.56, blue: 1.0)
+        case .mythic: return platform == .ps5 ? "Platinum" : "Mythic"
+        case .gold: return "Gold"
+        case .silver: return "Silver"
+        case .bronze: return "Bronze"
+        }
+    }
+
+    func displayColor(for platform: AchievementPlatform) -> Color {
+        switch self {
+        case .mythic: return platform == .ps5 ? Color(red: 0.70, green: 0.84, blue: 1.0) : Color(red: 0.72, green: 0.56, blue: 1.0)
         case .gold: return Color(red: 0.96, green: 0.76, blue: 0.24)
-        case .silver: return Color(red: 0.72, green: 0.76, blue: 0.82)
+        case .silver: return Color(red: 0.74, green: 0.78, blue: 0.84)
         case .bronze: return Color(red: 0.80, green: 0.52, blue: 0.32)
         }
+    }
+
+    var color: Color {
+        displayColor(for: AchievementPlatform.current)
     }
 }
 
@@ -43,6 +56,38 @@ struct AchievementItem: Identifiable, Hashable {
     let tier: AchievementTier
     let category: AchievementCategory
     let hidden: Bool
+
+    /// Bundled artwork name inside `Resources/rpc/assets/<name>.png`.
+    var artworkName: String {
+        switch id {
+        case "vice_got_a_price": return "gtavi_1"
+        case "a_long_road": return "gtavi_2"
+        case "you_gotta_know": return "gtavi_4"
+        case "just_like_paradise": return "region_leonida_keys"
+        case "paradise_lost": return "region_grassrivers"
+        case "chapter_2": return "region_port_gellhorn"
+        case "vice_city_baby": return "region_vice_city"
+        case "top_of_the_world": return "region_mount_kalaga"
+        case "trust": return "together"
+        case "break_the_bank", "maximum_withdrawal": return "gtavi_3"
+        case "family_matters": return "lucia"
+        case "personal_best": return "together"
+        case "stick_fiddler": return "game_time_jackers"
+        case "the_goodtime_state": return "region_ambrosia"
+        case "whip_it_good", "cunning_stunts", "earn_cash_not_kudos": return "gtavi_2"
+        case "baited_my_tackle", "fair_game": return "region_grassrivers"
+        case "positive_mental_attitude": return "region_mount_kalaga"
+        case "hi_jacked", "catch_me_if_you_can": return "region_vice_city"
+        case "snow_storm": return "region_mount_kalaga"
+        default:
+            switch category {
+            case .story: return "gtavi_1"
+            case .activities: return "jason"
+            case .strangers: return "lucia"
+            case .collectibles: return "region_vice_city"
+            }
+        }
+    }
 }
 
 enum AchievementCatalog {
@@ -104,12 +149,20 @@ enum AchievementCatalog {
 
 final class AchievementStore: ObservableObject {
     static let shared = AchievementStore()
-    private static let key = "unlockedAchievementsV1"
+    private static let legacyKey = "unlockedAchievementsV1"
+    private static let xboxKey = "unlockedAchievementsXboxV1"
+    private static let ps5Key = "unlockedAchievementsPS5V1"
     private static let vehiclesKey = "achVehiclesV1"
     private static let regionsKey = "achRegionsV1"
     private static let statsKey = "achStatsV1"
 
-    /// Maps achievement ID -> ISO8601 unlock timestamp string.
+    private static func storageKey(for platform: AchievementPlatform) -> String {
+        platform == .ps5 ? ps5Key : xboxKey
+    }
+
+    private var activeKey: String { Self.storageKey(for: AchievementPlatform.current) }
+
+    /// Maps achievement ID -> ISO8601 unlock timestamp string for the *active* platform only.
     @Published private(set) var unlocked: [String: String] = [:]
     @Published private(set) var discoveredVehicles: Set<String> = []
     @Published private(set) var visitedRegions: Set<String> = []
@@ -148,7 +201,12 @@ final class AchievementStore: ObservableObject {
 
     private init() {
         let ud = UserDefaults.standard
-        if let saved = ud.dictionary(forKey: Self.key) as? [String: String] {
+        // One-time migration from the shared legacy key into Xbox storage.
+        if ud.dictionary(forKey: Self.xboxKey) == nil,
+           let legacy = ud.dictionary(forKey: Self.legacyKey) as? [String: String] {
+            ud.set(legacy, forKey: Self.xboxKey)
+        }
+        if let saved = ud.dictionary(forKey: activeKey) as? [String: String] {
             unlocked = saved
         }
         if let vehicles = ud.stringArray(forKey: Self.vehiclesKey) {
@@ -161,6 +219,15 @@ final class AchievementStore: ObservableObject {
             maxSpeedMph = stats["maxSpeedMph"] as? Int ?? 0
             maxWanted = stats["maxWanted"] as? Int ?? 0
         }
+    }
+
+    /// Switches the single active tracking platform and loads its isolated progress store.
+    func switchPlatform(to next: AchievementPlatform) {
+        let ud = UserDefaults.standard
+        ud.set(unlocked, forKey: activeKey)
+        ud.set(next.rawValue, forKey: "achievementPlatform")
+        unlocked = (ud.dictionary(forKey: Self.storageKey(for: next)) as? [String: String]) ?? [:]
+        lastSyncNote = "Switched tracking to \(next.label). Only \(next.label) \(next == .ps5 ? "trophies" : "achievements") will update from now on."
     }
 
     /// Connects to ViceHook's live ViceLua telemetry (`mods/scripts/lml_rpc/telemetry.json`)
@@ -275,11 +342,19 @@ final class AchievementStore: ObservableObject {
         }
 
         if !newlyUnlockedIDs.isEmpty {
-            UserDefaults.standard.set(unlocked, forKey: Self.key)
+            UserDefaults.standard.set(unlocked, forKey: activeKey)
             if playSound, let newestID = newlyUnlockedIDs.last,
                let item = AchievementCatalog.all.first(where: { $0.id == newestID }) {
+                let platform = AchievementPlatform.current
                 Task { @MainActor in
-                    AchievementToast.shared.show(title: item.title, gamerscore: item.gamerscore, tierColor: item.tier.color)
+                    AchievementToast.shared.show(
+                        title: item.title,
+                        gamerscore: item.gamerscore,
+                        tierName: item.tier.displayName(for: platform),
+                        tierColor: item.tier.displayColor(for: platform),
+                        artworkName: item.artworkName,
+                        platform: platform
+                    )
                 }
             }
             lastSyncNote = "Scanned \(scannedCount) save\(scannedCount == 1 ? "" : "s") — unlocked \(newlyUnlockedIDs.count) achievement\(newlyUnlockedIDs.count == 1 ? "" : "s") (\(String(format: "%.1f", saveCompletionPct ?? 0))%)."
@@ -387,10 +462,18 @@ final class AchievementStore: ObservableObject {
     private func autoUnlock(_ id: String) {
         guard unlocked[id] == nil else { return }
         unlocked[id] = formatter.string(from: Date())
-        UserDefaults.standard.set(unlocked, forKey: Self.key)
+        UserDefaults.standard.set(unlocked, forKey: activeKey)
         if let item = AchievementCatalog.all.first(where: { $0.id == id }) {
+            let platform = AchievementPlatform.current
             Task { @MainActor in
-                AchievementToast.shared.show(title: item.title, gamerscore: item.gamerscore, tierColor: item.tier.color)
+                AchievementToast.shared.show(
+                    title: item.title,
+                    gamerscore: item.gamerscore,
+                    tierName: item.tier.displayName(for: platform),
+                    tierColor: item.tier.displayColor(for: platform),
+                    artworkName: item.artworkName,
+                    platform: platform
+                )
             }
         } else {
             NSSound(named: "Glass")?.play()
@@ -439,17 +522,25 @@ final class AchievementStore: ObservableObject {
         } else {
             unlocked[id] = formatter.string(from: Date())
             if let item = AchievementCatalog.all.first(where: { $0.id == id }) {
+                let platform = AchievementPlatform.current
                 Task { @MainActor in
-                    AchievementToast.shared.show(title: item.title, gamerscore: item.gamerscore, tierColor: item.tier.color)
+                    AchievementToast.shared.show(
+                        title: item.title,
+                        gamerscore: item.gamerscore,
+                        tierName: item.tier.displayName(for: platform),
+                        tierColor: item.tier.displayColor(for: platform),
+                        artworkName: item.artworkName,
+                        platform: platform
+                    )
                 }
             }
         }
-        UserDefaults.standard.set(unlocked, forKey: Self.key)
+        UserDefaults.standard.set(unlocked, forKey: activeKey)
     }
 
     func resetAll() {
         unlocked.removeAll()
-        UserDefaults.standard.set(unlocked, forKey: Self.key)
+        UserDefaults.standard.set(unlocked, forKey: activeKey)
     }
 
     func formattedDate(for id: String) -> String? {
@@ -468,7 +559,21 @@ struct AchievementsView: View {
     @State private var showHidden = false
     @State private var confirmReset = false
     @AppStorage("seenAchievementsNotice") private var seenNotice = false
+    @AppStorage("achievementPlatform") private var platformRaw = AchievementPlatform.xbox.rawValue
     @State private var showFirstOpenNotice = false
+    @State private var pendingPlatform: AchievementPlatform? = nil
+
+    private var platform: AchievementPlatform {
+        AchievementPlatform(rawValue: platformRaw) ?? .xbox
+    }
+
+    private func earnedTrophies(_ tier: AchievementTier) -> Int {
+        AchievementCatalog.all.filter { $0.tier == tier && tracker.isUnlocked($0.id) }.count
+    }
+
+    private func totalTrophies(_ tier: AchievementTier) -> Int {
+        AchievementCatalog.all.filter { $0.tier == tier }.count
+    }
 
     private var filtered: [AchievementItem] {
         AchievementCatalog.all.filter { item in
@@ -493,22 +598,70 @@ struct AchievementsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PageHeader(
-                "Achievements",
-                subtitle: "Track your Xbox achievement progress and Gamerscore across Leonida."
+                platform == .ps5 ? "Trophies" : "Achievements",
+                subtitle: platform == .ps5
+                    ? "Track your PS5 trophy collection across Leonida."
+                    : "Track your Xbox achievement progress and Gamerscore across Leonida."
             ) {
                 HStack(spacing: 8) {
+                    Picker("Platform", selection: Binding(
+                        get: { platformRaw },
+                        set: { nextRaw in
+                            guard nextRaw != platformRaw,
+                                  let next = AchievementPlatform(rawValue: nextRaw) else { return }
+                            pendingPlatform = next
+                        }
+                    )) {
+                        ForEach(AchievementPlatform.allCases) { p in
+                            Text(p.label).tag(p.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 112)
+                    .alert(
+                        "Switch to \(pendingPlatform?.label ?? "PS5")?",
+                        isPresented: Binding(
+                            get: { pendingPlatform != nil },
+                            set: { if !$0 { pendingPlatform = nil } }
+                        )
+                    ) {
+                        Button("Switch Platform", role: .destructive) {
+                            if let next = pendingPlatform {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    platformRaw = next.rawValue
+                                    tracker.switchPlatform(to: next)
+                                }
+                            }
+                            pendingPlatform = nil
+                        }
+                        Button("Keep \(platform.label)", role: .cancel) {
+                            pendingPlatform = nil
+                        }
+                    } message: {
+                        let next = pendingPlatform ?? .ps5
+                        Text("You can only track one platform at a time — switching to \(next.label) pauses \(platform.label) tracking. Swapping back and forth could cause data loss, missed unlocks, or out-of-sync \(platform == .ps5 ? "trophies" : "achievements").")
+                    }
+
                     Button {
                         withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
                             _ = tracker.syncFromSaves(SavesView.savesRoot, playSound: true)
                         }
                     } label: {
-                        Label("Get achievements from save", systemImage: "doc.text.magnifyingglass")
+                        Label(platform == .ps5 ? "Sync Trophies" : "Get achievements from save", systemImage: "doc.text.magnifyingglass")
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
 
                     Button {
-                        AchievementToast.shared.show(title: "Trust — Breakfast Run", gamerscore: 10)
+                        AchievementToast.shared.show(
+                            title: "Trust — Breakfast Run",
+                            gamerscore: 10,
+                            tierName: AchievementTier.bronze.displayName(for: platform),
+                            tierColor: AchievementTier.bronze.displayColor(for: platform),
+                            artworkName: "together",
+                            platform: platform
+                        )
                     } label: {
                         Label("Test Popup", systemImage: "bell.badge")
                     }
@@ -609,13 +762,22 @@ struct AchievementsView: View {
 
                                 Spacer()
 
-                                VStack(alignment: .trailing, spacing: 2) {
-                                    Text("\(tracker.earnedGamerscore) G")
-                                        .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
-                                        .foregroundStyle(Theme.accent)
-                                    Text("of \(AchievementCatalog.totalGamerscore) G tracked")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                if platform == .ps5 {
+                                    HStack(spacing: 10) {
+                                        trophyCountPill(.mythic)
+                                        trophyCountPill(.gold)
+                                        trophyCountPill(.silver)
+                                        trophyCountPill(.bronze)
+                                    }
+                                } else {
+                                    VStack(alignment: .trailing, spacing: 2) {
+                                        Text("\(tracker.earnedGamerscore) G")
+                                            .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
+                                            .foregroundStyle(Theme.accent)
+                                        Text("of \(AchievementCatalog.totalGamerscore) G tracked")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
                             }
 
@@ -751,9 +913,31 @@ struct AchievementsView: View {
         .buttonStyle(.plain)
     }
 
+    private func trophyCountPill(_ tier: AchievementTier) -> some View {
+        let color = tier.displayColor(for: .ps5)
+        return VStack(spacing: 2) {
+            HStack(spacing: 4) {
+                Image(systemName: "trophy.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(color)
+                Text("\(earnedTrophies(tier))")
+                    .font(.system(size: 14, weight: .bold, design: .rounded).monospacedDigit())
+            }
+            Text("\(tier.displayName(for: .ps5)) · /\(totalTrophies(tier))")
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(color.opacity(0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(color.opacity(0.24), lineWidth: 0.75))
+    }
+
     private func achievementRow(_ item: AchievementItem) -> some View {
         let unlocked = tracker.isUnlocked(item.id)
         let spoiled = !item.hidden || showHidden || unlocked
+        let tierColor = item.tier.displayColor(for: platform)
+        let tierLabel = item.tier.displayName(for: platform)
         return Button {
             withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
                 tracker.toggle(item.id)
@@ -761,13 +945,25 @@ struct AchievementsView: View {
         } label: {
             HStack(spacing: 12) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(unlocked ? item.tier.color.opacity(0.20) : Color.primary.opacity(0.05))
-                    Image(systemName: unlocked ? "trophy.fill" : (item.hidden && !spoiled ? "eye.slash" : "trophy"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(unlocked ? item.tier.color : .secondary)
+                    if spoiled, let img = AchievementArtwork.image(named: item.artworkName) {
+                        Image(nsImage: img)
+                            .resizable()
+                            .scaledToFill()
+                            .opacity(unlocked ? 1.0 : 0.42)
+                    } else {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(unlocked ? tierColor.opacity(0.20) : Color.primary.opacity(0.05))
+                        Image(systemName: unlocked ? "trophy.fill" : (item.hidden && !spoiled ? "eye.slash" : "trophy"))
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(unlocked ? tierColor : .secondary)
+                    }
                 }
-                .frame(width: 36, height: 36)
+                .frame(width: 38, height: 38)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(unlocked ? tierColor.opacity(0.55) : Theme.border, lineWidth: 0.75)
+                )
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
@@ -778,7 +974,7 @@ struct AchievementsView: View {
                             StatusBadge(text: "Hidden", color: .secondary)
                         }
                     }
-                    Text(spoiled ? item.description : "Hidden achievement — toggle “Show Hidden” to reveal.")
+                    Text(spoiled ? item.description : "Hidden \(platform == .ps5 ? "trophy" : "achievement") — toggle “Show Hidden” to reveal.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
@@ -804,12 +1000,14 @@ struct AchievementsView: View {
                 Spacer(minLength: 8)
 
                 VStack(alignment: .trailing, spacing: 4) {
-                    if item.gamerscore > 0 {
+                    if platform == .ps5 {
+                        StatusBadge(text: tierLabel, color: tierColor)
+                    } else if item.gamerscore > 0 {
                         Text("\(item.gamerscore) G")
                             .font(.caption.weight(.bold).monospacedDigit())
                             .foregroundStyle(unlocked ? Theme.accent : .secondary)
                     } else {
-                        StatusBadge(text: item.tier.rawValue, color: item.tier.color)
+                        StatusBadge(text: tierLabel, color: tierColor)
                     }
                     Image(systemName: unlocked ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 15))

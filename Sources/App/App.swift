@@ -54,6 +54,7 @@ struct LeonidaModLoaderApp: App {
             RootView(store: store, sixmMonitor: sixmMonitor, rpc: rpc)
                 .task {
                     AchievementStore.shared.startLiveHook { store.modsDir }
+                    AchievementToast.shared.registerTestHotkey()
                     Task { await rpc.run(store) }
                 }
                 .frame(minWidth: 900, minHeight: 620)

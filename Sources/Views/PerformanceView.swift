@@ -133,6 +133,7 @@ struct PerformanceView: View {
     @AppStorage("perfFgFlowDiv") private var fgFlowDiv = "default"
     @AppStorage("perfFgProfile") private var fgProfile = ""
     @State private var pendingFgProfileFactor: String? = nil
+    @State private var autoTuneJustApplied = false
     @State private var showImageSection = false
     @State private var showMemoryWorldSection = false
     @State private var showRuntimeSection = false
@@ -387,6 +388,14 @@ struct PerformanceView: View {
             hdrXdr = p.hdrXdr
         }
         showStatus("Applied \(p.label) profile for \(Self.chipName) (\(Self.ramGB) GB).", warning: false)
+        withAnimation(.easeOut(duration: 0.18)) {
+            autoTuneJustApplied = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            withAnimation(.easeOut(duration: 0.25)) {
+                autoTuneJustApplied = false
+            }
+        }
     }
 
     private static let patchGroups: [PatchGroup] = [
@@ -983,10 +992,13 @@ struct PerformanceView: View {
                     Button {
                         applyHardwareAutoTune()
                     } label: {
-                        Label("Auto-Tune for This Mac", systemImage: "wand.and.stars")
+                        Label(
+                            autoTuneJustApplied ? "Applied!" : "Auto-Tune for This Mac",
+                            systemImage: autoTuneJustApplied ? "checkmark.circle.fill" : "wand.and.stars"
+                        )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Theme.accent)
+                    .tint(autoTuneJustApplied ? .green : Theme.accent)
                     .controlSize(.small)
                 }
             }

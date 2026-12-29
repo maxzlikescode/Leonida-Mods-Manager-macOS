@@ -1,18 +1,109 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
-/// Renders a clean, understated Xbox-style achievement toast above all windows
-/// without stealing focus or mouse clicks. Scales cleanly on every display resolution.
+enum AchievementPlatform: String, CaseIterable, Identifiable {
+    case xbox = "xbox"
+    case ps5 = "ps5"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .xbox: return "Xbox"
+        case .ps5: return "PS5"
+        }
+    }
+
+    static var current: AchievementPlatform {
+        let raw = UserDefaults.standard.string(forKey: "achievementPlatform") ?? "xbox"
+        return AchievementPlatform(rawValue: raw) ?? .xbox
+    }
+}
+
+/// Loads bundled GTA VI artwork from `Resources/rpc/assets/<name>.png` for achievement/trophy cards.
+enum AchievementArtwork {
+    private static var cache: [String: NSImage] = [:]
+
+    static func image(named name: String?) -> NSImage? {
+        guard let name, !name.isEmpty else { return nil }
+        if let hit = cache[name] { return hit }
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent("rpc/assets/\(name).png"),
+              let img = NSImage(contentsOf: url) else {
+            return nil
+        }
+        cache[name] = img
+        return img
+    }
+}
+
+/// Renders an Xbox Series X|S or PS5 style achievement/trophy toast above all windows
+/// without stealing focus or mouse clicks. Scales cleanly on every resolution.
 @MainActor
 final class AchievementToast {
     static let shared = AchievementToast()
 
     private var panel: NSPanel?
     private var dismissWork: DispatchWorkItem?
+    private var hotKeyRef: EventHotKeyRef?
+    private var hotKeyHandlerInstalled = false
 
     private init() {}
 
-    func show(title: String, gamerscore: Int, tierColor: Color = Color(red: 0.06, green: 0.49, blue: 0.06)) {
+    /// Registers a global hotkey (`⌥⌘A` / Option+Command+A) to preview the active platform's
+    /// popup over the game window without switching to Leonida Mod Loader.
+    func registerTestHotkey() {
+        guard !hotKeyHandlerInstalled else { return }
+        hotKeyHandlerInstalled = true
+
+        var eventType = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+        InstallEventHandler(
+            GetApplicationEventTarget(),
+            { _, _, _ in
+                Task { @MainActor in
+                    let p = AchievementPlatform.current
+                    AchievementToast.shared.show(
+                        title: "Trust — Breakfast Run",
+                        gamerscore: 10,
+                        tierName: "Bronze",
+                        tierColor: p == .ps5
+                            ? Color(red: 0.80, green: 0.52, blue: 0.32)
+                            : Color(red: 0.06, green: 0.49, blue: 0.06),
+                        artworkName: "together",
+                        platform: p
+                    )
+                }
+                return noErr
+            },
+            1,
+            &eventType,
+            nil,
+            nil
+        )
+
+        let hotKeyID = EventHotKeyID(signature: 0x4C4D4C41, id: 1) // 'LMLA'
+        let modifiers = UInt32(optionKey | cmdKey)
+        RegisterEventHotKey(
+            UInt32(kVK_ANSI_A),
+            modifiers,
+            hotKeyID,
+            GetApplicationEventTarget(),
+            0,
+            &hotKeyRef
+        )
+    }
+
+    func show(
+        title: String,
+        gamerscore: Int,
+        tierName: String = "Bronze",
+        tierColor: Color = Color(red: 0.06, green: 0.49, blue: 0.06),
+        artworkName: String? = "gtavi_1",
+        platform: AchievementPlatform = AchievementPlatform.current
+    ) {
         dismissWork?.cancel()
         panel?.orderOut(nil)
         panel = nil
@@ -21,33 +112,70 @@ final class AchievementToast {
 
         let screen = NSScreen.main ?? NSScreen.screens.first
         let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let targetPillWidth = min(max(vf.width * 0.25, 320), 400)
-        let canvasW = targetPillWidth + 28
-        let canvasH: CGFloat = 82
-        let bottomOffset = max(min(vf.height * 0.05, 56), 28)
 
-        let hosting = NSHostingView(
-            rootView: XboxToastBanner(title: title, gamerscore: gamerscore, pillWidth: targetPillWidth)
-        )
-        hosting.frame = NSRect(x: 0, y: 0, width: canvasW, height: canvasH)
+        let p: NSPanel
+        let holdSeconds: Double
 
-        let p = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: canvasW, height: canvasH),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
+        if platform == .ps5 {
+            let cardW = min(max(vf.width * 0.25, 320), 388)
+            let cardH: CGFloat = 56
+            let canvasW = cardW + 24
+            let canvasH = cardH + 20
+            let topOffset = max(min(vf.height * 0.025, 28), 14)
+            let rightOffset = max(min(vf.width * 0.018, 28), 14)
+
+            let hosting = NSHostingView(
+                rootView: PS5TrophyBanner(
+                    title: title,
+                    tierName: tierName,
+                    artworkName: artworkName,
+                    cardWidth: cardW,
+                    cardHeight: cardH
+                )
+            )
+            hosting.frame = NSRect(x: 0, y: 0, width: canvasW, height: canvasH)
+
+            p = NSPanel(
+                contentRect: NSRect(x: 0, y: 0, width: canvasW, height: canvasH),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            p.contentView = hosting
+            let x = vf.maxX - canvasW - rightOffset
+            let y = vf.maxY - canvasH - topOffset
+            p.setFrame(NSRect(x: x, y: y, width: canvasW, height: canvasH), display: true)
+            holdSeconds = 4.6
+        } else {
+            let targetPillWidth = min(max(vf.width * 0.25, 320), 400)
+            let canvasW = targetPillWidth + 28
+            let canvasH: CGFloat = 82
+            let bottomOffset = max(min(vf.height * 0.05, 56), 28)
+
+            let hosting = NSHostingView(
+                rootView: XboxToastBanner(title: title, gamerscore: gamerscore, pillWidth: targetPillWidth)
+            )
+            hosting.frame = NSRect(x: 0, y: 0, width: canvasW, height: canvasH)
+
+            p = NSPanel(
+                contentRect: NSRect(x: 0, y: 0, width: canvasW, height: canvasH),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            p.contentView = hosting
+            let x = vf.midX - canvasW / 2
+            let y = vf.minY + bottomOffset
+            p.setFrame(NSRect(x: x, y: y, width: canvasW, height: canvasH), display: true)
+            holdSeconds = 5.2
+        }
+
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = false
         p.level = .screenSaver
         p.ignoresMouseEvents = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        p.contentView = hosting
-
-        let x = vf.midX - canvasW / 2
-        let y = vf.minY + bottomOffset
-        p.setFrame(NSRect(x: x, y: y, width: canvasW, height: canvasH), display: true)
         p.orderFrontRegardless()
 
         self.panel = p
@@ -60,10 +188,126 @@ final class AchievementToast {
             }
         }
         dismissWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5.2, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + holdSeconds, execute: work)
     }
 }
 
+/// Exact PS5 top-right trophy toast:
+/// compact dark translucent bar, square achievement art on left,
+/// small metallic trophy cup + title on line 1, "Trophy earned!" on line 2.
+private struct PS5TrophyBanner: View {
+    let title: String
+    let tierName: String
+    let artworkName: String?
+    let cardWidth: CGFloat
+    let cardHeight: CGFloat
+
+    @State private var shown = false
+
+    private let cardBG = Color(red: 0.11, green: 0.11, blue: 0.13) // #1C1C21
+
+    private var trophyGradient: LinearGradient {
+        switch tierName {
+        case "Platinum":
+            return LinearGradient(
+                colors: [Color(red: 0.88, green: 0.94, blue: 1.0), Color(red: 0.56, green: 0.72, blue: 0.94)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        case "Gold":
+            return LinearGradient(
+                colors: [Color(red: 1.0, green: 0.88, blue: 0.45), Color(red: 0.78, green: 0.55, blue: 0.12)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        case "Silver":
+            return LinearGradient(
+                colors: [Color(red: 0.93, green: 0.95, blue: 0.98), Color(red: 0.55, green: 0.59, blue: 0.65)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        default: // Bronze
+            return LinearGradient(
+                colors: [Color(red: 0.90, green: 0.62, blue: 0.40), Color(red: 0.58, green: 0.32, blue: 0.16)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 11) {
+            // Left: square achievement artwork
+            Group {
+                if let img = AchievementArtwork.image(named: artworkName) {
+                    Image(nsImage: img)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Color(white: 0.18)
+                        .overlay(
+                            Image(systemName: "trophy.fill")
+                                .font(.system(size: 16))
+                                .foregroundStyle(trophyGradient)
+                        )
+                }
+            }
+            .frame(width: 36, height: 36)
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+            )
+
+            // Right of art: exact PS5 two-line layout
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(spacing: 5) {
+                    Image(systemName: "trophy.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(trophyGradient)
+                    Text(title)
+                        .font(.system(size: 13, weight: .regular))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+
+                Text("Trophy earned!")
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(Color(white: 0.72))
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+        }
+        .padding(.horizontal, 10)
+        .frame(width: cardWidth, height: cardHeight)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(cardBG.opacity(0.90))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+        )
+        .shadow(color: .black.opacity(0.40), radius: 10, y: 4)
+        .offset(x: shown ? 0 : 40)
+        .opacity(shown ? 1 : 0)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            withAnimation(.timingCurve(0.20, 1.0, 0.34, 1.0, duration: 0.32)) {
+                shown = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.9) {
+                withAnimation(.easeIn(duration: 0.26)) {
+                    shown = false
+                }
+            }
+        }
+    }
+}
+
+/// Clean Xbox Series X|S style bottom-center morphing pill.
 private struct XboxToastBanner: View {
     let title: String
     let gamerscore: Int
