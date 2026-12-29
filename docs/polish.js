@@ -6,7 +6,7 @@
 (function () {
   "use strict";
 
-  const TAB_ORDER = ["overview", "mods", "online", "tuner", "setup", "faq", "contact"];
+  const TAB_ORDER = ["overview", "mods", "online", "tuner", "releases", "setup", "faq", "contact"];
   let pillTimer = null;
 
   /* ---------- 0. One-Shot Entry Blur Reveal (removes class after done = 0 ongoing cost) ---------- */
@@ -249,7 +249,7 @@
     modal.innerHTML =
       '<div class="kbd-card">' +
       '<div class="kbd-card-head"><h3>Shortcuts</h3><button type="button" class="kbd-close">Esc</button></div>' +
-      '<div class="kbd-row"><span>Switch tabs (Overview → Contact)</span><span class="kbd-key">1 – 7</span></div>' +
+      '<div class="kbd-row"><span>Switch tabs (Overview → Contact)</span><span class="kbd-key">1 – 8</span></div>' +
       '<div class="kbd-row"><span>Focus search on Online or FAQ tab</span><span class="kbd-key">/</span></div>' +
       '<div class="kbd-row"><span>Next / previous slide (Overview)</span><span class="kbd-key">J / K</span></div>' +
       '<div class="kbd-row"><span>Scroll back to top</span><span class="kbd-key">T</span></div>' +
@@ -313,7 +313,7 @@
           e.preventDefault();
           target.focus();
         }
-      } else if (e.key >= "1" && e.key <= "7") {
+      } else if (e.key >= "1" && e.key <= "8") {
         jumpTabByIndex(Number(e.key) - 1);
       } else if (e.key.toLowerCase() === "j") {
         stepSlide(1);
@@ -377,6 +377,129 @@
     });
   }
 
+  /* ---------- 10. Live GitHub Release Logs Renderer ---------- */
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function renderInlineMd(text) {
+    return escapeHtml(text)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/(https?:\/\/[^\s)]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+  }
+
+  function renderReleaseNotes(md) {
+    const lines = String(md || "No release notes provided.").split(/\r?\n/);
+    let html = "";
+    let inList = false;
+    const closeList = () => {
+      if (inList) {
+        html += "</ul>";
+        inList = false;
+      }
+    };
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line) {
+        closeList();
+        continue;
+      }
+      if (line.startsWith("### ")) {
+        closeList();
+        html += "<h4>" + renderInlineMd(line.slice(4)) + "</h4>";
+      } else if (line.startsWith("## ")) {
+        closeList();
+        html += "<h3>" + renderInlineMd(line.slice(3)) + "</h3>";
+      } else if (/^[-*]\s+/.test(line)) {
+        if (!inList) {
+          html += "<ul>";
+          inList = true;
+        }
+        html += "<li>" + renderInlineMd(line.replace(/^[-*]\s+/, "")) + "</li>";
+      } else {
+        closeList();
+        html += "<p>" + renderInlineMd(line) + "</p>";
+      }
+    }
+    closeList();
+    return html;
+  }
+
+  async function initReleaseLogs() {
+    const list = document.getElementById("release-list");
+    const countEl = document.getElementById("rel-count");
+    const search = document.getElementById("rel-search");
+    if (!list) return;
+
+    let cards = [];
+    function applySearch() {
+      const q = ((search && search.value) || "").trim().toLowerCase();
+      let shown = 0;
+      cards.forEach((c) => {
+        const ok = !q || c.textContent.toLowerCase().includes(q);
+        c.classList.toggle("rel-hidden", !ok);
+        if (ok) {
+          shown++;
+          if (q) c.classList.add("open");
+        }
+      });
+      if (countEl) countEl.textContent = shown + " / " + cards.length;
+    }
+
+    try {
+      const res = await fetch("https://api.github.com/repos/maxzlikescode/Leonida-Mods-Manager-macOS/releases?per_page=30");
+      const rels = await res.json();
+      if (!Array.isArray(rels) || !rels.length) throw new Error("Empty releases");
+
+      list.innerHTML = "";
+      rels.forEach((r, idx) => {
+        const dl = (r.assets || []).reduce((acc, a) => acc + (a.download_count || 0), 0);
+        const dt = r.published_at ? new Date(r.published_at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
+        const card = document.createElement("article");
+        card.className = "rel-card" + (idx === 0 ? " open" : "");
+        const tag = escapeHtml(r.tag_name || "");
+        const title = escapeHtml(r.name || r.tag_name || "Release");
+        const url = escapeHtml(r.html_url || "https://github.com/maxzlikescode/Leonida-Mods-Manager-macOS/releases");
+        const badgeCls = idx === 0 ? "rel-tag latest" : "rel-tag";
+        card.innerHTML =
+          '<button type="button" class="rel-head" aria-expanded="' + (idx === 0 ? "true" : "false") + '">' +
+          '<div class="rel-head-left"><span class="' + badgeCls + '">' + tag + (idx === 0 ? " · LATEST" : "") + '</span><span class="rel-title">' + title + '</span></div>' +
+          '<div class="rel-meta"><span>' + escapeHtml(dt) + '</span><span>' + dl.toLocaleString() + ' dl</span><span class="rel-chev">▾</span></div>' +
+          '</button>' +
+          '<div class="rel-body">' +
+          renderReleaseNotes(r.body) +
+          '<div class="rel-foot"><a class="polish-chip active" href="' + url + '" target="_blank" rel="noopener">View on GitHub ↗</a></div>' +
+          '</div>';
+        const head = card.querySelector(".rel-head");
+        head.addEventListener("click", () => {
+          const open = card.classList.toggle("open");
+          head.setAttribute("aria-expanded", open ? "true" : "false");
+        });
+        list.appendChild(card);
+        cards.push(card);
+      });
+
+      if (search) search.addEventListener("input", applySearch);
+      document.getElementById("rel-expand-all")?.addEventListener("click", () => {
+        cards.forEach((c) => {
+          if (!c.classList.contains("rel-hidden")) c.classList.add("open");
+        });
+      });
+      document.getElementById("rel-collapse-all")?.addEventListener("click", () => {
+        cards.forEach((c) => c.classList.remove("open"));
+      });
+      applySearch();
+    } catch (_) {
+      list.innerHTML = '<div class="rel-empty">Could not reach GitHub API right now — <a href="https://github.com/maxzlikescode/Leonida-Mods-Manager-macOS/releases" target="_blank" rel="noopener" style="color:var(--aqua);">view releases directly on GitHub ↗</a>.</div>';
+      if (countEl) countEl.textContent = "—";
+    }
+  }
+
   /* ---------- Boot ---------- */
   function boot() {
     initTabUnderline();
@@ -387,6 +510,7 @@
     initKeyboardShortcuts();
     initHashSync();
     initKvSlideIn();
+    initReleaseLogs();
   }
 
   if (document.readyState === "loading") {

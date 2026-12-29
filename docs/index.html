@@ -929,6 +929,7 @@
       <button class="nav-tab" data-tab="mods">Supported Mods</button>
       <button class="nav-tab" data-tab="online">Online</button>
       <button class="nav-tab" data-tab="tuner">Auto-Tuner</button>
+      <button class="nav-tab" data-tab="releases">Releases</button>
       <button class="nav-tab" data-tab="setup">Setup</button>
       <button class="nav-tab" data-tab="faq">FAQ</button>
       <button class="nav-tab" data-tab="contact">Contact</button>
@@ -937,7 +938,7 @@
   </header>
   <div id="ver-pop">
     <strong id="ver-pop-title">Leonida v2.9</strong>
-    <div id="ver-pop-body">3× / 4× Frame Gen auto-patching, Hardware Auto-Tuner, Xbox &amp; PS5 Trophies, and live FasterMP Online server directory.</div>
+    <div id="ver-pop-body">ARM64 / CrossArch unwind patch guard + one-click rebuild, auto 4×↔3× Frame Gen transition with toast, PS5 Trophies mode, and live FasterMP directory.</div>
   </div>
 
   <!-- LIVE TOAST DEMOS -->
@@ -1469,6 +1470,26 @@
             <div class="kv"><span>Memory Preset</span><strong id="wt-mem">16 GB + Shader Spill</strong></div>
             <div class="kv"><span>Note</span><strong id="wt-note" style="font-weight:400; color:var(--muted); max-width:260px;">Exact unified RAM is private in Safari/Chrome — pick yours if needed.</strong></div>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== TAB: RELEASES / CHANGELOG ==================== -->
+    <div class="tab-page" id="tab-releases">
+      <div class="page-pad wrap">
+        <div class="eyebrow">Live Release Logs · GitHub Releases</div>
+        <h2 class="sec-title">Release Logs.</h2>
+        <p class="body-copy">Every release pulled live from GitHub with full notes, publish dates, and download counts.</p>
+        <div class="faq-toolbar">
+          <input class="faq-search" id="rel-search" type="search" placeholder="Search releases (v2.9, CrossArch, FG, trophies…)" aria-label="Search releases" />
+          <div class="faq-actions">
+            <span class="faq-count" id="rel-count">Loading…</span>
+            <button type="button" class="polish-chip" id="rel-expand-all">Expand All</button>
+            <button type="button" class="polish-chip" id="rel-collapse-all">Collapse All</button>
+          </div>
+        </div>
+        <div id="release-list">
+          <div class="rel-empty">Loading live releases from GitHub…</div>
         </div>
       </div>
     </div>

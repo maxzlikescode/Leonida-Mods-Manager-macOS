@@ -651,6 +651,161 @@ html.boot-unblur header {
 }
 
 /* ---------- 13. Footer & Card Subtle Polish ---------- */
+/* ---------- Live Release Logs Tab ---------- */
+#release-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.rel-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(16, 8, 30, 0.72);
+  overflow: hidden;
+  transition: border-color 0.2s var(--ease);
+}
+
+.rel-card:hover {
+  border-color: var(--line-strong);
+}
+
+.rel-card.open {
+  border-color: rgba(45, 226, 230, 0.42);
+}
+
+.rel-card.rel-hidden {
+  display: none;
+}
+
+.rel-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  background: none;
+  border: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.rel-head-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.rel-tag {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--aqua);
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(45, 226, 230, 0.36);
+  background: rgba(45, 226, 230, 0.08);
+}
+
+.rel-tag.latest {
+  color: #160924;
+  border-color: transparent;
+  background: linear-gradient(125deg, var(--rose), var(--sunset));
+}
+
+.rel-title {
+  font-family: "Syne", sans-serif;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.rel-meta {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.rel-chev {
+  font-size: 14px;
+  color: var(--muted);
+  transition: transform 0.22s var(--ease);
+}
+
+.rel-card.open .rel-chev {
+  transform: rotate(180deg);
+  color: var(--aqua);
+}
+
+.rel-body {
+  display: none;
+  padding: 4px 20px 20px;
+  border-top: 1px solid rgba(255, 196, 224, 0.09);
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+
+.rel-card.open .rel-body {
+  display: block;
+}
+
+.rel-body h3,
+.rel-body h4 {
+  font-family: "Syne", sans-serif;
+  font-size: 13.5px;
+  color: var(--ink);
+  margin: 14px 0 6px;
+}
+
+.rel-body ul {
+  margin: 4px 0 8px 18px;
+}
+
+.rel-body li {
+  margin-bottom: 4px;
+}
+
+.rel-body code {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 12px;
+  color: #ffdce9;
+  background: rgba(255, 255, 255, 0.06);
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+.rel-body a {
+  color: var(--aqua);
+  text-decoration: none;
+  border-bottom: 1px solid rgba(45, 226, 230, 0.35);
+}
+
+.rel-foot {
+  margin-top: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.rel-empty {
+  padding: 36px 20px;
+  text-align: center;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  color: var(--dim);
+  font-size: 13.5px;
+}
+
 footer {
   background: rgba(10, 5, 20, 0.56);
   align-items: center;
