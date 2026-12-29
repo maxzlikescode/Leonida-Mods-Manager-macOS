@@ -750,8 +750,34 @@ final class ModStore: ObservableObject {
             || !fm.fileExists(atPath: w12Dir.appendingPathComponent("wine-ntdll-arm64ec-rtliseccode-bounds.patch").path)
         )
         let fgTriplePath = root.appendingPathComponent("tools/metal/bridge/fg-triple.h")
+        let layerHudPath = root.appendingPathComponent("tools/metal/bridge/layer-hud.h")
         let missingFgPatch = !mbText.contains("#include \"fg-triple.h\"")
             || !fm.fileExists(atPath: fgTriplePath.path)
+            || !fm.fileExists(atPath: layerHudPath.path)
+        let metalSo = root.appendingPathComponent("target/metal/x86_64-unix/winmac_metal.so")
+        let arm64So = root.appendingPathComponent("target/metal-arm64/aarch64-unix/winmac_metal.so")
+        let arm64ccPath = root.appendingPathComponent("target/llvm-mingw/bin/arm64ec-w64-mingw32-clang").path
+        func isOlder(_ target: URL, than deps: [URL]) -> Bool {
+            guard let tDate = (try? fm.attributesOfItem(atPath: target.path))?[.modificationDate] as? Date else {
+                return true
+            }
+            for dep in deps {
+                if let dDate = (try? fm.attributesOfItem(atPath: dep.path))?[.modificationDate] as? Date, dDate > tDate {
+                    return true
+                }
+            }
+            return false
+        }
+        let fgDeps = [
+            fgTriplePath,
+            layerHudPath,
+            root.appendingPathComponent("tools/metal/bridge/fg-settle-source.h"),
+            root.appendingPathComponent("tools/metal/bridge/fg-triple-clock.h"),
+        ]
+        let needsBridgeRebuild = !missingFgPatch && (
+            isOlder(metalSo, than: fgDeps)
+            || (fm.fileExists(atPath: arm64ccPath) && isOlder(arm64So, than: fgDeps))
+        )
         let needsPatch = !mbText.contains("mod_nui_call,")
             || !modsText.contains("start_sixm_copy_watcher")
             || !libText.contains("pub mod nui_stage;")
@@ -759,10 +785,12 @@ final class ModStore: ObservableObject {
             || !runText.contains("wipe the DOS/PE header before freeing")
             || missingArm64Patches
             || missingFgPatch
-        guard needsPatch else { return }
+        guard needsPatch || needsBridgeRebuild else { return }
         guard !isAutoRepatching else { return }
         isAutoRepatching = true
-        statusMessage = "WinMac update detected — reapplying patches…"
+        statusMessage = needsPatch
+            ? "WinMac update detected — reapplying patches & rebuilding bridge…"
+            : "FG bridge update detected — rebuilding Metal bridges…"
 
         Task.detached(priority: .utility) {
             func run(_ exe: String, _ args: [String]) -> (Int32, String) {
@@ -785,13 +813,15 @@ final class ModStore: ObservableObject {
                     return (-1, error.localizedDescription)
                 }
             }
-            let (s1, o1) = run("/usr/bin/python3", [script.path, root.path, "--features", "nui,mod_filter,pause_menu,no_f7_fp,ghost_pe_wipe,arm64ec_unwind,fg_factor"])
-            guard s1 == 0 else {
-                await MainActor.run {
-                    self.isAutoRepatching = false
-                    self.statusMessage = "Auto-repatch failed: \(o1.suffix(120))"
+            if needsPatch {
+                let (s1, o1) = run("/usr/bin/python3", [script.path, root.path, "--features", "nui,mod_filter,pause_menu,no_f7_fp,ghost_pe_wipe,arm64ec_unwind,fg_factor"])
+                guard s1 == 0 else {
+                    await MainActor.run {
+                        self.isAutoRepatching = false
+                        self.statusMessage = "Auto-repatch failed: \(o1.suffix(120))"
+                    }
+                    return
                 }
-                return
             }
             let mingw = fm.fileExists(atPath: "/opt/homebrew/bin/x86_64-w64-mingw32-gcc")
                 ? "/opt/homebrew/bin/x86_64-w64-mingw32-gcc" : "/usr/local/bin/x86_64-w64-mingw32-gcc"
@@ -800,6 +830,32 @@ final class ModStore: ObservableObject {
                 await MainActor.run {
                     self.isAutoRepatching = false
                     self.statusMessage = "Auto-repatch bridge build failed: \(o2.suffix(120))"
+                }
+                return
+            }
+            if fm.fileExists(atPath: arm64ccPath) {
+                let _ = run("/bin/sh", ["tools/macos/metal-bridge.sh", "target/metal-arm64", arm64ccPath])
+                let (s2b, o2b) = run("/usr/bin/env", ["WINMAC_BRIDGE_ARCH=arm64", "/bin/sh", "tools/macos/metal-bridge.sh", "target/metal-arm64", arm64ccPath])
+                if s2b != 0 {
+                    await MainActor.run {
+                        self.isAutoRepatching = false
+                        self.statusMessage = "CrossArch bridge build failed: \(o2b.suffix(120))"
+                    }
+                    return
+                }
+            }
+            if !needsPatch {
+                await MainActor.run {
+                    self.isAutoRepatching = false
+                    self.statusMessage = "Metal bridges rebuilt — 3×/4× FG is ready."
+                }
+                return
+            }
+            let (hasCargo, _) = run("/usr/bin/which", ["cargo"])
+            guard hasCargo == 0 else {
+                await MainActor.run {
+                    self.isAutoRepatching = false
+                    self.statusMessage = "FG patches applied & Metal bridges rebuilt."
                 }
                 return
             }
@@ -825,6 +881,29 @@ final class ModStore: ObservableObject {
 
     private var isAutoRepatching = false
 
+    /// Checks whether WinMac's winmac.exe PE32+ header targets ARM64 or ARM64EC instead of x86-64.
+    private static func detectedArm64WinMacExe(at root: URL) -> String? {
+        let candidates = [
+            root.appendingPathComponent("target/engine/x86_64-pc-windows-gnullvm/release/winmac.exe"),
+            root.appendingPathComponent("target/x86_64-pc-windows-gnullvm/release/winmac.exe"),
+        ]
+        for url in candidates {
+            guard let fh = try? FileHandle(forReadingFrom: url) else { continue }
+            defer { try? fh.close() }
+            guard let dos = try? fh.read(upToCount: 0x40), dos.count >= 0x40,
+                  dos[0] == 0x4D, dos[1] == 0x5A else { continue }
+            let peOff = UInt64(dos.withUnsafeBytes { $0.load(fromByteOffset: 0x3C, as: UInt32.self).littleEndian })
+            guard (try? fh.seek(toOffset: peOff)) != nil,
+                  let pe = try? fh.read(upToCount: 6), pe.count >= 6,
+                  pe[0] == 0x50, pe[1] == 0x45, pe[2] == 0x00, pe[3] == 0x00 else { continue }
+            let machine = pe.withUnsafeBytes { $0.load(fromByteOffset: 4, as: UInt16.self).littleEndian }
+            if machine == 0xA641 { return "ARM64EC" }
+            if machine == 0xAA64 { return "ARM64" }
+            return nil
+        }
+        return nil
+    }
+
     func openModsFolder() {
         guard let dir = modsDir else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -842,6 +921,21 @@ final class ModStore: ObservableObject {
             return
         }
         guard prepareModsFolder() else { return }
+
+        // Warn before launch if CrossArch/ARM64EC winmac.exe is installed with x86_64 ASI mods.
+        if let arch = Self.detectedArm64WinMacExe(at: root) {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Incompatible winmac.exe Architecture (\(arch))"
+            alert.informativeText = "Your WinMac folder contains an \(arch) winmac.exe instead of standard x86-64. Launching with x86-64 mods like ViceHook.dll or Kerosene.asi can crash ~9 seconds after start (0xc000001d).\n\nRun Setup to install the x86-64 winmac.exe, or launch anyway if you know this build is intentional."
+            alert.addButton(withTitle: "Cancel Launch")
+            alert.addButton(withTitle: "Launch Anyway")
+            if alert.runModal() == .alertFirstButtonReturn {
+                statusMessage = "Launch cancelled — install x86-64 winmac.exe in Setup."
+                return
+            }
+        }
+
         isLaunching = true
         statusMessage = "Launching game with WinMac mods..."
 

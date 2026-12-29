@@ -6,6 +6,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     case mods = "Mods"
     case online = "Online"
     case duo = "Jason & Lucia"
+    case achievements = "Achievements"
     case keybinds = "Keybinds"
     case performance = "Performance"
     case logs = "Live Logs"
@@ -22,6 +23,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .mods: return "puzzlepiece.extension"
         case .online: return "person.2"
         case .duo: return "person.2.crop.square.stack"
+        case .achievements: return "trophy"
         case .keybinds: return "keyboard"
         case .performance: return "gauge.with.dots.needle.67percent"
         case .logs: return "terminal"
@@ -32,6 +34,12 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .settings: return "gearshape"
         }
     }
+
+    static let grouped: [(title: String, items: [SidebarSection])] = [
+        ("PLAY", [.mods, .online, .duo, .achievements, .scripts, .supported]),
+        ("TUNE", [.performance, .keybinds, .saves, .logs]),
+        ("SYSTEM", [.rpc, .settings]),
+    ]
 }
 
 @main
@@ -39,11 +47,13 @@ struct LeonidaModLoaderApp: App {
     @StateObject private var store = ModStore()
     @StateObject private var sixmMonitor = SixMUIMonitor()
     @StateObject private var rpc = RichPresence()
+    @ObservedObject private var achievements = AchievementStore.shared
 
     var body: some Scene {
         WindowGroup("Leonida Mod Loader") {
             RootView(store: store, sixmMonitor: sixmMonitor, rpc: rpc)
                 .task {
+                    AchievementStore.shared.startLiveHook { store.modsDir }
                     Task { await rpc.run(store) }
                 }
                 .frame(minWidth: 900, minHeight: 620)
@@ -65,6 +75,7 @@ struct RootView: View {
     @ObservedObject var store: ModStore
     @ObservedObject var sixmMonitor: SixMUIMonitor
     let rpc: RichPresence
+    @ObservedObject private var achievements = AchievementStore.shared
     @ObservedObject private var themeManager = ThemeManager.shared
     @Environment(\.openWindow) private var openWindow
     @State private var selection: SidebarSection = .mods
@@ -182,6 +193,7 @@ struct RootView: View {
     @AppStorage("noAnimations") private var noAnimations = false
     @AppStorage("lowMemory") private var lowMemory = false
     @AppStorage("autoLaunch") private var autoLaunch = false
+    @AppStorage("perfFrameGenFactor") private var perfFrameGenFactor = "default"
     private static var didAutoLaunch = false
 
     private func launch() {
@@ -251,109 +263,129 @@ struct RootView: View {
             .padding(.horizontal, 4)
             .padding(.top, 4)
 
-            // Vertical navigation pills
-            VStack(spacing: 3) {
-                ForEach(SidebarSection.allCases) { item in
-                    let active = selection == item
+            // Vertical navigation pills (grouped for faster scanning)
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 11) {
+                    ForEach(SidebarSection.grouped, id: \.title) { group in
+                        VStack(alignment: .leading, spacing: 2.5) {
+                            Text(group.title)
+                                .font(.system(size: 9.5, weight: .bold))
+                                .tracking(0.8)
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 11)
+                                .padding(.bottom, 1)
+
+                            ForEach(group.items) { item in
+                                let active = selection == item
+                                Button {
+                                    withAnimation(noAnimations ? nil : Theme.navSpring) {
+                                        selection = item
+                                    }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: item.icon)
+                                            .font(.system(size: 13, weight: active ? .semibold : .medium))
+                                            .frame(width: 20)
+                                        Text(item.rawValue)
+                                            .font(.system(size: 13, weight: active ? .semibold : .medium))
+                                            .lineLimit(1)
+                                        Spacer(minLength: 0)
+                                        if item == .mods && !store.installedMods.isEmpty {
+                                            Text("\(store.installedMods.count)")
+                                                .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 1.5)
+                                                .background(
+                                                    Capsule().fill(
+                                                        active
+                                                            ? activeTheme.foregroundOnAccent.opacity(0.22)
+                                                            : Color.primary.opacity(0.08)
+                                                    )
+                                                )
+                                        } else if item == .achievements {
+                                            Text("\(achievements.unlockedCount)/\(AchievementCatalog.all.count)")
+                                                .font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                                                .padding(.horizontal, 5.5)
+                                                .padding(.vertical, 1.5)
+                                                .background(
+                                                    Capsule().fill(
+                                                        active
+                                                            ? activeTheme.foregroundOnAccent.opacity(0.22)
+                                                            : Color.primary.opacity(0.08)
+                                                    )
+                                                )
+                                                .foregroundStyle(active ? activeTheme.foregroundOnAccent : .secondary)
+                                        } else if item == .performance && (perfFrameGenFactor == "3" || perfFrameGenFactor == "4") {
+                                            Text("\(perfFrameGenFactor)×")
+                                                .font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                                                .padding(.horizontal, 5.5)
+                                                .padding(.vertical, 1.5)
+                                                .background(
+                                                    Capsule().fill(
+                                                        active
+                                                            ? activeTheme.foregroundOnAccent.opacity(0.22)
+                                                            : activeTheme.accent.opacity(0.16)
+                                                    )
+                                                )
+                                                .foregroundStyle(active ? activeTheme.foregroundOnAccent : activeTheme.accent)
+                                        }
+                                    }
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 6)
+                                    .background {
+                                        if active {
+                                            Color.clear
+                                                .adaptiveGlassPill(isGlass: activeTheme.isGlass, tint: activeTheme.accent, cornerRadius: 10, interactive: false)
+                                                .shadow(color: activeTheme.isGlass ? .clear : activeTheme.accent.opacity(0.24), radius: 6, y: 2)
+                                                .matchedGeometryEffect(id: "rail-pill", in: navHighlight)
+                                        }
+                                    }
+                                    .foregroundStyle(active ? activeTheme.foregroundOnAccent : Color.primary.opacity(0.84))
+                                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                                .keyboardShortcut(shortcut(for: item))
+                                .help(Text("\(item.rawValue) (⌘\(String(shortcut(for: item).key.character)))"))
+                            }
+                        }
+                    }
+                }
+            }
+
+            Divider().opacity(0.45)
+
+            // Compact inline theme swatch picker
+            HStack(spacing: 6) {
+                ForEach(AppTheme.allCases) { theme in
+                    let selected = themeManager.current == theme
                     Button {
-                        withAnimation(noAnimations ? nil : Theme.navSpring) {
-                            selection = item
+                        withAnimation(noAnimations ? nil : .easeInOut(duration: 0.24)) {
+                            themeManager.current = theme
                         }
                     } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: item.icon)
-                                .font(.system(size: 13, weight: active ? .semibold : .medium))
-                                .frame(width: 20)
-                            Text(item.rawValue)
-                                .font(.system(size: 13, weight: active ? .semibold : .medium))
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                            if item == .mods && !store.installedMods.isEmpty {
-                                Text("\(store.installedMods.count)")
-                                    .font(.system(size: 10.5, weight: .bold).monospacedDigit())
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 1.5)
-                                    .background(
-                                        Capsule().fill(
-                                            active
-                                                ? activeTheme.foregroundOnAccent.opacity(0.22)
-                                                : Color.primary.opacity(0.08)
-                                        )
-                                    )
-                            }
-                        }
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6.5)
-                        .background {
-                            if active {
-                                Color.clear
-                                    .adaptiveGlassPill(isGlass: activeTheme.isGlass, tint: activeTheme.accent, cornerRadius: 11, interactive: false)
-                                    .shadow(color: activeTheme.isGlass ? .clear : activeTheme.accent.opacity(0.24), radius: 6, y: 2)
-                                    .matchedGeometryEffect(id: "rail-pill", in: navHighlight)
-                            }
-                        }
-                        .foregroundStyle(active ? activeTheme.foregroundOnAccent : Color.primary.opacity(0.84))
-                        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: theme.swatchColors,
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(width: 16, height: 16)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(Color.white.opacity(selected ? 0.95 : 0.25), lineWidth: selected ? 2 : 0.75)
+                            )
+                            .scaleEffect(selected ? 1.15 : 1.0)
+                            .shadow(color: selected ? theme.accent.opacity(0.55) : .clear, radius: 4)
                     }
                     .buttonStyle(.plain)
-                    .keyboardShortcut(shortcut(for: item))
-                    .help(Text("\(item.rawValue) (⌘\(String(shortcut(for: item).key.character)))"))
+                    .help("Theme: \(theme.name)")
                 }
+                Spacer(minLength: 0)
             }
-
-            Spacer(minLength: 4)
-
-            // Quick theme swatch picker
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(activeTheme.name)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if activeTheme.isGlass {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 9))
-                            .foregroundStyle(activeTheme.accent)
-                    }
-                }
-                HStack(spacing: 6) {
-                    ForEach(AppTheme.allCases) { theme in
-                        let selected = themeManager.current == theme
-                        Button {
-                            withAnimation(noAnimations ? nil : .easeInOut(duration: 0.24)) {
-                                themeManager.current = theme
-                            }
-                        } label: {
-                            Circle()
-                                .fill(
-                                    LinearGradient(
-                                        colors: theme.swatchColors,
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                                .frame(width: 17, height: 17)
-                                .overlay(
-                                    Circle()
-                                        .strokeBorder(Color.white.opacity(selected ? 0.95 : 0.28), lineWidth: selected ? 2 : 0.75)
-                                )
-                                .scaleEffect(selected ? 1.15 : 1.0)
-                                .shadow(color: selected ? theme.accent.opacity(0.55) : .clear, radius: 4)
-                        }
-                        .buttonStyle(.plain)
-                        .help(theme.name)
-                    }
-                }
-            }
-            .padding(9)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.primary.opacity(activeTheme.isGlass ? 0.07 : 0.04))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(Theme.border, lineWidth: 0.75)
-                    )
-            )
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
 
             // Game folder + status
             Button {
@@ -381,6 +413,10 @@ struct RootView: View {
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(Color.primary.opacity(activeTheme.isGlass ? 0.08 : 0.045))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Theme.border, lineWidth: 0.75)
+                        )
                 )
             }
             .buttonStyle(.plain)
@@ -393,19 +429,23 @@ struct RootView: View {
                 HStack(spacing: 7) {
                     if store.isLaunching {
                         ProgressView().controlSize(.mini).tint(activeTheme.foregroundOnAccent)
+                    } else if store.gameRunning {
+                        Circle()
+                            .fill(Color.green)
+                            .frame(width: 7, height: 7)
                     } else {
                         Image(systemName: "play.fill")
                             .font(.system(size: 12, weight: .bold))
                     }
-                    Text(store.isLaunching ? "Launching…" : "Play")
+                    Text(store.isLaunching ? "Launching…" : (store.gameRunning ? "Game Live" : "Play"))
                         .font(.system(size: 13.5, weight: .bold))
                 }
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(SunsetButtonStyle())
-            .disabled(store.isLaunching || store.gameExePath.isEmpty)
+            .disabled(store.isLaunching || store.gameExePath.isEmpty || store.gameRunning)
             .keyboardShortcut(.return, modifiers: .command)
-            .help("Launch Game (⌘Return)")
+            .help(store.gameRunning ? "Game is currently running" : "Launch Game (⌘Return)")
 
             // Bottom utility row
             HStack(spacing: 6) {
@@ -494,8 +534,8 @@ struct RootView: View {
             }
             .padding(.horizontal, 2)
         }
-        .padding(12)
-        .frame(width: 214)
+        .padding(13)
+        .frame(width: 226)
         .frame(maxHeight: .infinity)
         .adaptiveGlassPanel(isGlass: activeTheme.isGlass, cornerRadius: 20)
     }
@@ -509,6 +549,8 @@ struct RootView: View {
                 OnlineView(store: store)
             case .duo:
                 JasonLuciaView(store: store)
+            case .achievements:
+                AchievementsView()
             case .keybinds:
                 KeybindsView(store: store)
             case .performance:

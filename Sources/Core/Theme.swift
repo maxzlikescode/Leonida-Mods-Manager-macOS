@@ -193,13 +193,16 @@ enum Theme {
     /// Inner card / list fill: transparent tint on Liquid Glass, solid control background otherwise.
     static var cardFill: Color {
         ThemeManager.shared.current.isGlass
-            ? Color.primary.opacity(0.045)
-            : Color(nsColor: .controlBackgroundColor)
+            ? Color.primary.opacity(0.05)
+            : Color(nsColor: .controlBackgroundColor).opacity(0.92)
     }
     static var border: Color {
         ThemeManager.shared.current.isGlass
-            ? Color.primary.opacity(0.08)
-            : Color.primary.opacity(0.08)
+            ? Color.primary.opacity(0.09)
+            : Color.primary.opacity(0.10)
+    }
+    static var subtleHighlight: Color {
+        Color.white.opacity(ThemeManager.shared.current.isGlass ? 0.14 : 0.06)
     }
     static let navSpring = Animation.spring(response: 0.28, dampingFraction: 0.84)
     static let pageTransition = Animation.easeOut(duration: 0.18)
@@ -329,10 +332,10 @@ struct PageHeader<Trailing: View>: View {
             HStack(alignment: .center, spacing: 14) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.title2.weight(.bold))
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(.caption)
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
@@ -379,7 +382,14 @@ struct SectionSurface<Content: View>: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Theme.border, lineWidth: 0.75)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Theme.subtleHighlight, Theme.border, Theme.border],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.75
+                )
         )
     }
 }

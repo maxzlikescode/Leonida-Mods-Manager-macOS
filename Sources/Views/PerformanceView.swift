@@ -133,6 +133,9 @@ struct PerformanceView: View {
     @AppStorage("perfFgFlowDiv") private var fgFlowDiv = "default"
     @AppStorage("perfFgProfile") private var fgProfile = ""
     @State private var pendingFgProfileFactor: String? = nil
+    @State private var showImageSection = false
+    @State private var showMemoryWorldSection = false
+    @State private var showRuntimeSection = false
 
     @AppStorage("perf16gbPreset") private var preset16gb = false
     @AppStorage("perfSpillShaders") private var spillShaders = false
@@ -413,11 +416,6 @@ struct PerformanceView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.horizontal, 24)
-                .padding(.top, 20)
-                .padding(.bottom, 14)
-
-            Divider().opacity(0.6)
 
             ScrollView {
                 Group {
@@ -445,15 +443,10 @@ struct PerformanceView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Performance")
-                    .font(.title2.weight(.bold))
-                Text("Manage optional WinMac performance patches and standard graphics settings.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 12)
+        PageHeader(
+            "Performance",
+            subtitle: "Manage optional WinMac performance patches and standard graphics settings."
+        ) {
             HStack(spacing: 8) {
                 Text("\(Self.chipName) · \(Self.ramGB) GB")
                     .font(.caption.weight(.medium).monospacedDigit())
@@ -740,8 +733,24 @@ struct PerformanceView: View {
     // MARK: - Tab 2: Graphics & Performance Settings
 
     private var settingsContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            sectionCard(title: "Display & Upscaling", systemImage: "display") {
+        VStack(alignment: .leading, spacing: 14) {
+            // At-a-glance summary strip of the active setup
+            HStack(spacing: 8) {
+                StatusBadge(text: outputSize == "default" ? "Output: Auto" : outputSize, color: .secondary)
+                StatusBadge(
+                    text: frameGen == "0" ? "FG: Off" : "FG: \(frameGenFactor == "default" ? "2" : frameGenFactor)×",
+                    color: (frameGenFactor == "3" || frameGenFactor == "4") ? Theme.accent : .secondary
+                )
+                StatusBadge(text: fgFlowDiv == "2" ? "Flow: Crisp" : "Flow: Fast", color: fgFlowDiv == "2" ? Theme.accent : .secondary)
+                StatusBadge(text: frameRate == "default" ? "Cap: Auto" : "\(frameRate) fps", color: .secondary)
+                if hdrXdr {
+                    StatusBadge(text: "XDR HDR", color: .orange)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 2)
+
+            sectionCard(title: "Essentials", systemImage: "gauge.with.dots.needle.67percent") {
                 VStack(spacing: 12) {
                     pickerRow(
                         title: "Output Resolution",
@@ -775,14 +784,16 @@ struct PerformanceView: View {
                     )
                     Divider().opacity(0.6)
                     pickerRow(
-                        title: "Present Scaling Filter",
-                        subtitle: "How the finished frame scales to fit your window.",
-                        selection: $presentFilter,
+                        title: "Frame Rate Limit",
+                        subtitle: "Caps rendered frames per second without slowing simulation speed.",
+                        selection: $frameRate,
                         choices: [
                             ("default", "Use WinMac Setting"),
-                            ("linear", "Linear"),
-                            ("metalfx", "MetalFX (Sharpest)"),
-                            ("nearest", "Nearest"),
+                            ("24", "24 fps"),
+                            ("30", "30 fps"),
+                            ("40", "40 fps"),
+                            ("45", "45 fps"),
+                            ("60", "60 fps"),
                         ]
                     )
                     Divider().opacity(0.6)
@@ -790,17 +801,6 @@ struct PerformanceView: View {
                         title: "Frame Generation",
                         subtitle: "Inserts an interpolated frame between rendered frames (macOS 26+).",
                         selection: $frameGen,
-                        choices: [
-                            ("default", "Use WinMac Setting"),
-                            ("1", "On"),
-                            ("0", "Off"),
-                        ]
-                    )
-                    Divider().opacity(0.6)
-                    pickerRow(
-                        title: "Motion-Projected Frame Gen",
-                        subtitle: "Uses camera and object motion to keep the HUD clean. Apple M5 only.",
-                        selection: $frameGenProject,
                         choices: [
                             ("default", "Use WinMac Setting"),
                             ("1", "On"),
@@ -866,198 +866,224 @@ struct PerformanceView: View {
                             ("2", "Crisp (2)"),
                         ]
                     )
-                    Divider().opacity(0.6)
-                    pickerRow(
-                        title: "Retina Backing",
-                        subtitle: "Draws at display pixel density. Turn off if the window stays black.",
-                        selection: $retina,
-                        choices: [
-                            ("default", "Use WinMac Setting"),
-                            ("1", "On"),
-                            ("0", "Off"),
-                        ]
-                    )
                 }
             }
 
-            sectionCard(title: "Memory Management", systemImage: "internaldrive") {
-                VStack(spacing: 12) {
-                    toggleRow(
-                        title: "16 GB Memory Preset",
-                        subtitle: "Releases empty Metal heaps earlier and trims unused textures under pressure.",
-                        isOn: $preset16gb
-                    )
-                    Divider().opacity(0.6)
-                    toggleRow(
-                        title: "Disk Shader Spill",
-                        subtitle: "Keeps shader containers on disk until needed, saving several hundred MB of RAM.",
-                        isOn: $spillShaders
-                    )
-                    Divider().opacity(0.6)
-                    pickerRow(
-                        title: "Texture Memory Governor",
-                        subtitle: "Reclaims unused textures when graphics memory nears the working set.",
-                        selection: $metalGovernor,
-                        choices: [
-                            ("default", "Auto"),
-                            ("1", "Always On"),
-                            ("0", "Off"),
-                        ]
-                    )
-                    Divider().opacity(0.6)
-                    pickerRow(
-                        title: "Texture Mip Drop",
-                        subtitle: "Drops the largest mip levels to save memory. Higher values soften textures.",
-                        selection: $texMipDrop,
-                        choices: [
-                            ("default", "Use WinMac Setting"),
-                            ("0", "Off (Full Detail)"),
-                            ("1", "Drop 1 Level (Softer)"),
-                            ("2", "Drop 2 Levels (Much Softer)"),
-                        ]
-                    )
+            sectionCard(title: "Image & Feel", systemImage: "sparkles") {
+                DisclosureGroup(isExpanded: $showImageSection) {
+                    VStack(spacing: 12) {
+                        pickerRow(
+                            title: "Present Scaling Filter",
+                            subtitle: "How the finished frame scales to fit your window.",
+                            selection: $presentFilter,
+                            choices: [
+                                ("default", "Use WinMac Setting"),
+                                ("linear", "Linear"),
+                                ("metalfx", "MetalFX (Sharpest)"),
+                                ("nearest", "Nearest"),
+                            ]
+                        )
+                        Divider().opacity(0.6)
+                        pickerRow(
+                            title: "Motion-Projected Frame Gen",
+                            subtitle: "Uses camera and object motion to keep the HUD clean. Apple M5 only.",
+                            selection: $frameGenProject,
+                            choices: [
+                                ("default", "Use WinMac Setting"),
+                                ("1", "On"),
+                                ("0", "Off"),
+                            ]
+                        )
+                        Divider().opacity(0.6)
+                        pickerRow(
+                            title: "Retina Backing",
+                            subtitle: "Draws at display pixel density. Turn off if the window stays black.",
+                            selection: $retina,
+                            choices: [
+                                ("default", "Use WinMac Setting"),
+                                ("1", "On"),
+                                ("0", "Off"),
+                            ]
+                        )
+                        Divider().opacity(0.6)
+                        toggleRow(
+                            title: "Apple XDR HDR Preset (M5 / MacBook Pro)",
+                            subtitle: "Enables HDR10 with WINMAC_HDR_PRESET=xdr, BT.2390 tone mapping, 200-nit HUD cap, and shadow lift so menus don't clip to white.",
+                            isOn: $hdrXdr
+                        )
+                        Divider().opacity(0.6)
+                        pickerRow(
+                            title: "Depth of Field",
+                            subtitle: "Background blur in cutscenes and aiming.",
+                            selection: $depthOfField,
+                            choices: [("default", "Use WinMac Setting"), ("1", "On"), ("0", "Off")]
+                        )
+                        Divider().opacity(0.6)
+                        pickerRow(
+                            title: "Vignette",
+                            subtitle: "Darkened corners around the frame.",
+                            selection: $vignette,
+                            choices: [("default", "Use WinMac Setting"), ("1", "On"), ("0", "Off")]
+                        )
+                        Divider().opacity(0.6)
+                        pickerRow(
+                            title: "Dark Screen Edges",
+                            subtitle: "Top and bottom edge darkening, strongest at night.",
+                            selection: $darkEdges,
+                            choices: [("default", "Use WinMac Setting"), ("1", "On"), ("0", "Off")]
+                        )
+                        Divider().opacity(0.6)
+                        pickerRow(
+                            title: "Power-Line Wire Overlay",
+                            subtitle: "Redraws thin overhead wires at full resolution. Turn off if they bleed through objects.",
+                            selection: $wireOverlay,
+                            choices: [("default", "Use WinMac Setting"), ("1", "On"), ("0", "Off")]
+                        )
+                        Divider().opacity(0.6)
+                        toggleRow(
+                            title: "Fix Random RGB Skin / Makeup Pixels",
+                            subtitle: "Disables relaxed fast-math shader flags and clamps non-finite upscaler pixels to fix corrupted face and NPC skin colors.",
+                            isOn: $fixSkinRgb
+                        )
+                        Divider().opacity(0.6)
+                        toggleRow(
+                            title: "Fix Random Black Flickers",
+                            subtitle: "Stops aggressive post-scene render-target eviction and enables cull waiting to prevent black flashes and blinking scenery.",
+                            isOn: $fixBlackFlicker
+                        )
+                    }
+                    .padding(.top, 10)
+                } label: {
+                    Text("Scaling, HDR, motion projection, visual effects & color fixes")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
 
-            sectionCard(title: "World & CPU", systemImage: "person.3") {
-                VStack(spacing: 12) {
-                    sliderRow(
-                        title: "Crowd Density",
-                        subtitle: "Share of pedestrians spawned. Lower values reduce CPU overhead.",
-                        value: $crowdDensity,
-                        range: 0.0...1.5
-                    )
-                    Divider().opacity(0.6)
-                    sliderRow(
-                        title: "Traffic Density",
-                        subtitle: "Share of road and parked vehicles spawned.",
-                        value: $trafficDensity,
-                        range: 0.0...1.5
-                    )
-                    Divider().opacity(0.6)
-                    sliderRow(
-                        title: "Draw Distance Scale",
-                        subtitle: "How far objects keep high detail. Lower values reduce GPU and CPU work.",
-                        value: $drawScale,
-                        range: 0.2...1.5
-                    )
-                    Divider().opacity(0.6)
-                    pickerRow(
-                        title: "Frame Rate Limit",
-                        subtitle: "Caps rendered frames per second without slowing simulation speed.",
-                        selection: $frameRate,
-                        choices: [
-                            ("default", "Use WinMac Setting"),
-                            ("24", "24 fps"),
-                            ("30", "30 fps"),
-                            ("40", "40 fps"),
-                            ("45", "45 fps"),
-                            ("60", "60 fps"),
-                        ]
-                    )
+            sectionCard(title: "Memory & World", systemImage: "internaldrive") {
+                DisclosureGroup(isExpanded: $showMemoryWorldSection) {
+                    VStack(spacing: 12) {
+                        toggleRow(
+                            title: "16 GB Memory Preset",
+                            subtitle: "Releases empty Metal heaps earlier and trims unused textures under pressure.",
+                            isOn: $preset16gb
+                        )
+                        Divider().opacity(0.6)
+                        toggleRow(
+                            title: "Disk Shader Spill",
+                            subtitle: "Keeps shader containers on disk until needed, saving several hundred MB of RAM.",
+                            isOn: $spillShaders
+                        )
+                        Divider().opacity(0.6)
+                        pickerRow(
+                            title: "Texture Memory Governor",
+                            subtitle: "Reclaims unused textures when graphics memory nears the working set.",
+                            selection: $metalGovernor,
+                            choices: [
+                                ("default", "Auto"),
+                                ("1", "Always On"),
+                                ("0", "Off"),
+                            ]
+                        )
+                        Divider().opacity(0.6)
+                        pickerRow(
+                            title: "Texture Mip Drop",
+                            subtitle: "Drops the largest mip levels to save memory. Higher values soften textures.",
+                            selection: $texMipDrop,
+                            choices: [
+                                ("default", "Use WinMac Setting"),
+                                ("0", "Off (Full Detail)"),
+                                ("1", "Drop 1 Level (Softer)"),
+                                ("2", "Drop 2 Levels (Much Softer)"),
+                            ]
+                        )
+                        Divider().opacity(0.6)
+                        sliderRow(
+                            title: "Crowd Density",
+                            subtitle: "Share of pedestrians spawned. Lower values reduce CPU overhead.",
+                            value: $crowdDensity,
+                            range: 0.0...1.5
+                        )
+                        Divider().opacity(0.6)
+                        sliderRow(
+                            title: "Traffic Density",
+                            subtitle: "Share of road and parked vehicles spawned.",
+                            value: $trafficDensity,
+                            range: 0.0...1.5
+                        )
+                        Divider().opacity(0.6)
+                        sliderRow(
+                            title: "Draw Distance Scale",
+                            subtitle: "How far objects keep high detail. Lower values reduce GPU and CPU work.",
+                            value: $drawScale,
+                            range: 0.2...1.5
+                        )
+                    }
+                    .padding(.top, 10)
+                } label: {
+                    Text("16 GB heap tuning, shader spill, mip drop, crowd, traffic & draw distance")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
 
-            sectionCard(title: "Post-Processing & Visual Effects", systemImage: "sparkles") {
-                VStack(spacing: 12) {
-                    pickerRow(
-                        title: "Depth of Field",
-                        subtitle: "Background blur in cutscenes and aiming.",
-                        selection: $depthOfField,
-                        choices: [("default", "Use WinMac Setting"), ("1", "On"), ("0", "Off")]
-                    )
-                    Divider().opacity(0.6)
-                    pickerRow(
-                        title: "Vignette",
-                        subtitle: "Darkened corners around the frame.",
-                        selection: $vignette,
-                        choices: [("default", "Use WinMac Setting"), ("1", "On"), ("0", "Off")]
-                    )
-                    Divider().opacity(0.6)
-                    pickerRow(
-                        title: "Dark Screen Edges",
-                        subtitle: "Top and bottom edge darkening, strongest at night.",
-                        selection: $darkEdges,
-                        choices: [("default", "Use WinMac Setting"), ("1", "On"), ("0", "Off")]
-                    )
-                    Divider().opacity(0.6)
-                    pickerRow(
-                        title: "Power-Line Wire Overlay",
-                        subtitle: "Redraws thin overhead wires at full resolution. Turn off if they bleed through objects.",
-                        selection: $wireOverlay,
-                        choices: [("default", "Use WinMac Setting"), ("1", "On"), ("0", "Off")]
-                    )
-                }
-            }
-
-            sectionCard(title: "Audio & Stability", systemImage: "waveform") {
-                VStack(spacing: 12) {
-                    pickerRow(
-                        title: "Audio Cushion",
-                        subtitle: "Extra audio buffer against crackles under heavy load. Adds the selected latency.",
-                        selection: $audioCushion,
-                        choices: [
-                            ("default", "Use WinMac Setting"),
-                            ("0", "Off"),
-                            ("10", "10 ms"),
-                            ("20", "20 ms"),
-                            ("30", "30 ms"),
-                        ]
-                    )
-                    Divider().opacity(0.6)
-                    pickerRow(
-                        title: "CPU Runtime (Wine)",
-                        subtitle: arm64RuntimeNote,
-                        selection: $wineRuntime,
-                        choices: [
-                            ("rosetta", "Rosetta 2 (Recommended for Mods)"),
-                            ("default", "Inherit WinMac.app (Rosetta for Mods)"),
-                            ("arm64-crossarch", "Experimental ARM64 · CrossArch"),
-                            ("arm64-fex", "Experimental ARM64 · FEX"),
-                        ]
-                    )
-                    Divider().opacity(0.6)
-                    toggleRow(
-                        title: "Launch with Diagnostics",
-                        subtitle: "Adds WINEDEBUG=+loaddll to trace DLL loading. Increases startup overhead and log size.",
-                        isOn: $launchWithDiagnostics
-                    )
-                    Divider().opacity(0.6)
-                    pickerRow(
-                        title: "Shader Preparation",
-                        subtitle: "Controls when shaders compile relative to gameplay.",
-                        selection: $prewarm,
-                        choices: [
-                            ("auto", "Automatic (Recommended)"),
-                            ("1", "Prepare Missing"),
-                            ("full", "Full Prepare"),
-                            ("0", "Off"),
-                        ]
-                    )
-                    Divider().opacity(0.6)
-                    toggleRow(
-                        title: "Disable Hang Watchdog",
-                        subtitle: "Prevents the game from closing itself during long shader compiles or stalls.",
-                        isOn: $noHangWatchdog
-                    )
-                    Divider().opacity(0.6)
-                    toggleRow(
-                        title: "Fix Random RGB Skin / Makeup Pixels",
-                        subtitle: "Disables relaxed fast-math shader flags and clamps non-finite upscaler pixels to fix corrupted face and NPC skin colors.",
-                        isOn: $fixSkinRgb
-                    )
-                    Divider().opacity(0.6)
-                    toggleRow(
-                        title: "Apple XDR HDR Preset (M5 / MacBook Pro)",
-                        subtitle: "Enables HDR10 with WINMAC_HDR_PRESET=xdr, BT.2390 tone mapping, 200-nit HUD cap, and shadow lift so menus don't clip to white.",
-                        isOn: $hdrXdr
-                    )
-                    Divider().opacity(0.6)
-                    toggleRow(
-                        title: "Fix Random Black Flickers",
-                        subtitle: "Stops aggressive post-scene render-target eviction and enables cull waiting to prevent black flashes and blinking scenery.",
-                        isOn: $fixBlackFlicker
-                    )
+            sectionCard(title: "Runtime & Advanced", systemImage: "waveform") {
+                DisclosureGroup(isExpanded: $showRuntimeSection) {
+                    VStack(spacing: 12) {
+                        pickerRow(
+                            title: "Audio Cushion",
+                            subtitle: "Extra audio buffer against crackles under heavy load. Adds the selected latency.",
+                            selection: $audioCushion,
+                            choices: [
+                                ("default", "Use WinMac Setting"),
+                                ("0", "Off"),
+                                ("10", "10 ms"),
+                                ("20", "20 ms"),
+                                ("30", "30 ms"),
+                            ]
+                        )
+                        Divider().opacity(0.6)
+                        pickerRow(
+                            title: "CPU Runtime (Wine)",
+                            subtitle: arm64RuntimeNote,
+                            selection: $wineRuntime,
+                            choices: [
+                                ("rosetta", "Rosetta 2 (Recommended for Mods)"),
+                                ("default", "Inherit WinMac.app (Rosetta for Mods)"),
+                                ("arm64-crossarch", "Experimental ARM64 · CrossArch"),
+                                ("arm64-fex", "Experimental ARM64 · FEX"),
+                            ]
+                        )
+                        Divider().opacity(0.6)
+                        toggleRow(
+                            title: "Launch with Diagnostics",
+                            subtitle: "Adds WINEDEBUG=+loaddll to trace DLL loading. Increases startup overhead and log size.",
+                            isOn: $launchWithDiagnostics
+                        )
+                        Divider().opacity(0.6)
+                        pickerRow(
+                            title: "Shader Preparation",
+                            subtitle: "Controls when shaders compile relative to gameplay.",
+                            selection: $prewarm,
+                            choices: [
+                                ("auto", "Automatic (Recommended)"),
+                                ("1", "Prepare Missing"),
+                                ("full", "Full Prepare"),
+                                ("0", "Off"),
+                            ]
+                        )
+                        Divider().opacity(0.6)
+                        toggleRow(
+                            title: "Disable Hang Watchdog",
+                            subtitle: "Prevents the game from closing itself during long shader compiles or stalls.",
+                            isOn: $noHangWatchdog
+                        )
+                    }
+                    .padding(.top, 10)
+                } label: {
+                    Text("Audio buffer, Wine runtime, diagnostics, shader prewarm & watchdog")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -1334,23 +1360,9 @@ struct PerformanceView: View {
     private func sectionCard<Content: View>(
         title: String,
         systemImage: String,
-        @ViewBuilder content: () -> Content
+        @ViewBuilder content: @escaping () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(title, systemImage: systemImage)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-            content()
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Theme.cardFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Theme.border, lineWidth: 0.75)
-        )
+        SectionSurface(title: title, systemImage: systemImage, content: content)
     }
 
     private func pickerRow(

@@ -35,6 +35,8 @@ swiftc -target arm64-apple-macosx15.0 -O \
     "$src/Core/ScriptPackages.swift" \
     "$src/Views/OnlineView.swift" \
     "$src/Views/JasonLuciaView.swift" \
+    "$src/Views/AchievementsView.swift" \
+    "$src/Views/AchievementToast.swift" \
     "$src/Core/RichPresence.swift" \
     "$src/Views/RPCView.swift" \
     "$src/App/App.swift" \

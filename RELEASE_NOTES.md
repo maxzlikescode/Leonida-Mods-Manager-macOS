@@ -1,16 +1,21 @@
-# Leonida Mod Loader v2.7.1 (Emergency Hotfix)
+# Leonida Mod Loader v2.7.2
 
-Emergency hotfix bundling the missing **3× / 4× Frame Generation** WinMac bridge auto-patch (so `WINMAC_METALFX_FG_FACTOR=3` / `4` works out of the box for everyone, not just locally).
+Polish update focused on **3× / 4× Frame Generation**, automatic Metal bridge rebuilding, launch safety, and a cleaner Performance tab.
 
-## Fixes
+## What's New
 
-- **Bundled & Auto-Patched 3× / 4× Frame Generation (`Resources/winmac-fg-patch/`)**:
-  - Added the complete FG3/FG4 bridge headers (`fg-triple-clock.h`, `fg-triple.h`, `fg-settle-source.h`, `fg-settle.h`, `fg-overlay.h`, `mtl4-fx.h`, `command-errors.h`, `projected.h`) into the app bundle and `Build Mod Loader.command`.
-  - Wired `fg_factor` into `apply-nui-patch.py`, `ModStore.swift`, and `SetupWizardView.swift` so Leonida automatically detects and patches any WinMac folder missing `fg-triple.h` / `FG_FACTOR`.
-  - *Note:* After auto-patching, rebuild the Metal bridge (`metal-bridge.sh`) once so the new `winmac_metal.so` picks up `3×` / `4×` FG.
-- **Included Latest 4× FG Sharpness, Anti-Smear & Pacing Upgrades**:
-  - Full 3×3 weighted **luma-only sharpening** on generated frames only (`0.28` at midpoint `½`, `0.18` at `¼`/`¾`, exact integer copy on real frames) with HDR10 highlight roll-off.
-  - Tighter **hard disocclusion snap** (`0.16`) + conservative speed-scaled motion rejection to reduce highway smear trails.
-  - **5-sample rolling median `dt` smoother** + `±25%` jump clamp, `FG3_LEAD = 4 ms`, tighter `fg3_stale` (`0.75` step), gentle **`1× → 2× → 4×` hitch recovery ramp**, 1:1 present-scale skip, and safe HUD overlay fallback.
-- **CrossArch `0xc000001d` Note**:
-  - If you see `STATUS_ILLEGAL_INSTRUCTION` (`e9 ...` written over ARM64 `stp` instructions) with `ViceHook.dll` / `Kerosene.asi`, make sure you're running the standard **x86-64 `winmac.exe`** under CrossArch Wine (or use **Rosetta 2**), not an ARM64EC-compiled `winmac.exe`.
+- **Automatic Metal Bridge Rebuild (`ModStore.swift`)**:
+  - Detects missing or outdated `fg-triple.h`, `layer-hud.h`, `fg-settle-source.h`, and `fg-triple-clock.h` builds and automatically rebuilds **both** `target/metal` (x86-64) and `target/metal-arm64` (`x86_64-unix` + `aarch64-unix` for CrossArch) — no manual `metal-bridge.sh` step required.
+  - Skips `cargo build` gracefully when Rust isn't installed so bridge-only updates still complete cleanly.
+- **Pre-Launch `winmac.exe` Architecture Check**:
+  - Inspects `winmac.exe`'s PE32+ header before launch and warns if an `ARM64` / `ARM64EC` binary is installed (avoiding the ~9s `0xc000001d` crash with `ViceHook.dll` / `Kerosene.asi`), with options to cancel or launch anyway.
+- **3× / 4× FG HUD Badge, Telemetry & Image Quality**:
+  - Active **`FG 4x` / `FG 3x` / `FG 2x`** (or `idle`) badge directly in WinMac's top-left HUD (`layer-hud.h`).
+  - 5-second `fg4 telemetry:` logging (`frames`, `avg_made`, `stale`, `lead_ms`).
+  - HDR10/SDR adaptive 3×3 weighted luma sharpening (`0.20` at midpoint `½`, `0.12` at `¼`/`¾`, `0.15` on `3×`, ×`0.85` on HDR10) with local-contrast gating, dark-halo protection, and saturation guard.
+  - Relaxed `resting()` snap (less pixelation on poles/cars), error-gated `speedPenalty`, static-pixel early-out, direction-agreement `flowRefine()`, and chroma-aware luma.
+  - Smooth **5-sample rolling median `dt`** pacing with `±25%` jump clamp and `FG3_SLACK = 0.003`.
+- **Opt-In 3× / 4× FG Profiles & Decluttered Performance Tab**:
+  - Selecting `3×` or `4×` offers an optional recommended profile prompt; switching back to `2×` clears it cleanly.
+  - Added **FG Flow Quality** picker (`Fast (4)` / `Crisp (2)`).
+  - Reorganized **Performance → Graphics & Performance Settings** with **Essentials** always visible and **Image & Feel**, **Memory & World**, and **Runtime & Advanced** neatly collapsed.
