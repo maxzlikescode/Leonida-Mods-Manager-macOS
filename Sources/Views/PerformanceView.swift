@@ -130,6 +130,9 @@ struct PerformanceView: View {
     @AppStorage("perfFrameGen") private var frameGen = "default"
     @AppStorage("perfFrameGenProject") private var frameGenProject = "default"
     @AppStorage("perfFrameGenFactor") private var frameGenFactor = "default"
+    @AppStorage("perfFgFlowDiv") private var fgFlowDiv = "default"
+    @AppStorage("perfFgProfile") private var fgProfile = ""
+    @State private var pendingFgProfileFactor: String? = nil
 
     @AppStorage("perf16gbPreset") private var preset16gb = false
     @AppStorage("perfSpillShaders") private var spillShaders = false
@@ -816,6 +819,53 @@ struct PerformanceView: View {
                             ("4", "4× (Experimental)"),
                         ]
                     )
+                    .onChange(of: frameGenFactor) { _, newValue in
+                        if newValue == "3" || newValue == "4" {
+                            if fgProfile != newValue {
+                                pendingFgProfileFactor = newValue
+                            }
+                        } else {
+                            // Returning to 2x / Default clears any active 3x/4x FG profile.
+                            fgProfile = ""
+                            fgFlowDiv = "default"
+                        }
+                    }
+                    .alert(
+                        "Apply \(pendingFgProfileFactor ?? "4")× FG Profile?",
+                        isPresented: Binding(
+                            get: { pendingFgProfileFactor != nil },
+                            set: { if !$0 { pendingFgProfileFactor = nil } }
+                        )
+                    ) {
+                        Button("Apply Profile") {
+                            let target = pendingFgProfileFactor ?? "4"
+                            frameGen = "1"
+                            frameGenProject = "1"
+                            fgFlowDiv = (target == "4") ? "2" : "default"
+                            presentFilter = "linear"
+                            retina = "0"
+                            frameRate = "30"
+                            fgProfile = target
+                            pendingFgProfileFactor = nil
+                        }
+                        Button("Keep Current Settings", role: .cancel) {
+                            fgProfile = ""
+                            pendingFgProfileFactor = nil
+                        }
+                    } message: {
+                        let target = pendingFgProfileFactor ?? "4"
+                        Text("Optional recommended tuning for \(target)× Frame Generation: Motion Projection On, Present Filter Linear, Retina Off, 30 FPS Cap, Flow Quality \(target == "4" ? "Crisp (2)" : "Fast (4)"), Hitch Skip On, and 0.3 sharpening. Switching back to 2× clears this profile.")
+                    }
+                    Divider().opacity(0.6)
+                    pickerRow(
+                        title: "FG Flow Quality",
+                        subtitle: "Crisp (half-res) cuts smearing on poles, rims & foliage (~1 ms GPU cost); Fast (quarter-res) is lighter.",
+                        selection: $fgFlowDiv,
+                        choices: [
+                            ("default", "Fast (4)"),
+                            ("2", "Crisp (2)"),
+                        ]
+                    )
                     Divider().opacity(0.6)
                     pickerRow(
                         title: "Retina Backing",
@@ -1042,6 +1092,8 @@ struct PerformanceView: View {
                         frameGen = "default"
                         frameGenProject = "default"
                         frameGenFactor = "default"
+                        fgFlowDiv = "default"
+                        fgProfile = ""
                         preset16gb = true
                         spillShaders = false
                         metalGovernor = "default"

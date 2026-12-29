@@ -167,8 +167,14 @@ static BOOL fg3_init(MTLPixelFormat format)
         @"    float mn = min(lC, min(min(min(lN, lS), min(lW, lE)), min(min(lNW, lNE), min(lSW, lSE))));\n"
         @"    float mx = max(lC, max(max(max(lN, lS), max(lW, lE)), max(max(lNW, lNE), max(lSW, lSE))));\n"
         @"    float avg = 0.15f * (lN + lS + lW + lE) + 0.10f * (lNW + lNE + lSW + lSE);\n"
+        @"    float contrast = mx - mn;\n"
+        @"    float gate = smoothstep(0.008f, 0.030f, contrast);\n"
         @"    float hdrRoll = 1.0f / (1.0f + max(0.0f, lC - 0.85f) * 2.0f);\n"
-        @"    float targetL = clamp(lC + (strength * hdrRoll) * (lC - avg), mn, mx);\n"
+        @"    float rawDelta = (strength * gate * hdrRoll) * (lC - avg);\n"
+        @"    if (rawDelta < 0.0f && contrast > 0.18f) rawDelta *= 0.70f;\n"
+        @"    float maxDelta = lC * 0.25f + 0.02f;\n"
+        @"    rawDelta = clamp(rawDelta, -maxDelta, maxDelta);\n"
+        @"    float targetL = clamp(lC + rawDelta, mn, mx);\n"
         @"    float delta = targetL - lC;\n"
         @"    return float4(max(c.rgb + delta, float3(0.0f)), c.a);\n}\n" options:nil error:&e];
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
@@ -253,7 +259,7 @@ static void fg3_drain(void)
     while (atomic_load(&fg3_showing) > 0 && CACurrentMediaTime() < until) usleep(1000);
 }
 
-// The set's pictures are drawn once `ev` reaches `value`. `made`: 0 to 2 of them were made. Never waits.
+// The set's pictures are drawn once `ev` reaches `value`. `made`: 0 to 3 of them were made. Never waits.
 static void fg3_submit(int set, int made, id<MTLSharedEvent> ev, u64 value, int limit_s, double dt, u64 frame, BOOL fresh)
 {
     BOOL trace = pace_on();
@@ -281,7 +287,22 @@ static void fg3_submit(int set, int made, id<MTLSharedEvent> ev, u64 value, int 
                 return;
             }
             const int count = made + 1;
-            double due[4], ready = CACurrentMediaTime();
+            double ready = CACurrentMediaTime();
+            atomic_store_explicit(&fg_hud_active_factor, count, memory_order_relaxed);
+            static u64 fg4_stat_frames = 0, fg4_stat_made = 0, fg4_stat_stale = 0;
+            static double fg4_stat_last_t = 0.0;
+            fg4_stat_frames++;
+            fg4_stat_made += (u64)made;
+            if (fg4_stat_last_t <= 0.0) fg4_stat_last_t = ready;
+            else if (ready - fg4_stat_last_t >= 5.0) {
+                fprintf(stderr, "winmac_metal: fg%d telemetry: frames=%llu avg_made=%.2f stale=%llu lead_ms=%.1f\n",
+                        fg3_factor(), fg4_stat_frames,
+                        fg4_stat_frames ? (double)fg4_stat_made / (double)fg4_stat_frames : 0.0,
+                        fg4_stat_stale, FG3_LEAD * 1000.0);
+                fg4_stat_frames = 0; fg4_stat_made = 0; fg4_stat_stale = 0;
+                fg4_stat_last_t = ready;
+            }
+            double due[4];
             static int fg4_trace;
             const BOOL log4 = (count >= 4 && fg4_trace < 3);
             if (log4) {
@@ -296,6 +317,7 @@ static void fg3_submit(int set, int made, id<MTLSharedEvent> ev, u64 value, int 
             for (int i = 0; i < count; i++) @autoreleasepool {
                 BOOL real = i == count - 1;
                 if (!real && fg3_stale(CACurrentMediaTime(), due[i], dt, count)) {
+                    fg4_stat_stale++;
                     if (log4) fprintf(stderr, "winmac_metal: FG4 trace frame=%llu skip stale i=%d\n", frame, i);
                     continue;
                 }
@@ -319,7 +341,10 @@ static void fg3_submit(int set, int made, id<MTLSharedEvent> ev, u64 value, int 
                 [e setFragmentTexture:fg3_sets[set].tex[real ? 3 : i] atIndex:0];
                 if (useSharp) {
                     // Per-factor adaptive sharpen: strongest at midpoint (1/2), lighter at 1/4, 3/4, 1/3, 2/3.
-                    float strength = (count == 4) ? ((i == 1) ? 0.28f : 0.18f) : 0.20f;
+                    // Slightly softer base on HDR10 formats (PQ) to keep bright lights clean.
+                    const BOOL isHDR = (fg3_copy_format == MTLPixelFormatRGB10A2Unorm || fg3_copy_format == MTLPixelFormatRGBA16Float);
+                    float base = (count == 4) ? ((i == 1) ? 0.20f : 0.12f) : 0.15f;
+                    float strength = isHDR ? (base * 0.85f) : base;
                     [e setFragmentBytes:&strength length:sizeof(strength) atIndex:0];
                 }
                 [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];

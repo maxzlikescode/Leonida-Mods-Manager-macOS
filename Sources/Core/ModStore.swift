@@ -959,14 +959,21 @@ final class ModStore: ObservableObject {
         applyChoice("perfFrameGen", "WINMAC_METALFX_FG")
         applyChoice("perfFrameGenProject", "WINMAC_METALFX_FG_PROJECT")
         applyChoice("perfFrameGenFactor", "WINMAC_METALFX_FG_FACTOR")
-        if ud.string(forKey: "perfFrameGenFactor") == "3" || ud.string(forKey: "perfFrameGenFactor") == "4" {
-            // 3x / 4x FG requires both the motion projection and settle step (fg-triple.h); otherwise it silently falls back to 2x.
+        let fgFactor = ud.string(forKey: "perfFrameGenFactor") ?? "default"
+        let activeFgProfile = ud.string(forKey: "perfFgProfile") ?? ""
+        if fgFactor == "3" || fgFactor == "4" {
+            // 3x / 4x FG requires motion projection and settle (fg-triple.h); otherwise it silently falls back to 2x.
             if env["WINMAC_METALFX_FG_PROJECT"] == nil { env["WINMAC_METALFX_FG_PROJECT"] = "1" }
             if env["WINMAC_METALFX_FG_SETTLE"] == nil { env["WINMAC_METALFX_FG_SETTLE"] = "1" }
-            // Keep multi-frame generation smoother & lighter on 16 GB Macs.
-            if env["WINMAC_METALFX_FG_FLOW_DIV"] == nil { env["WINMAC_METALFX_FG_FLOW_DIV"] = "4" }
-            if env["WINMAC_METALFX_FG_HITCH_SKIP"] == nil { env["WINMAC_METALFX_FG_HITCH_SKIP"] = "1" }
-            if env["WINMAC_METALFX_SHARPNESS"] == nil { env["WINMAC_METALFX_SHARPNESS"] = "0.3" }
+            // Only apply the tuned 3x/4x FG profile if the user explicitly accepted it via the prompt.
+            if activeFgProfile == fgFactor {
+                let flowChoice = ud.string(forKey: "perfFgFlowDiv") ?? (fgFactor == "4" ? "2" : "default")
+                env["WINMAC_METALFX_FG_FLOW_DIV"] = (flowChoice == "2") ? "2" : "4"
+                if env["WINMAC_METALFX_FG_HITCH_SKIP"] == nil { env["WINMAC_METALFX_FG_HITCH_SKIP"] = "1" }
+                if env["WINMAC_METALFX_SHARPNESS"] == nil { env["WINMAC_METALFX_SHARPNESS"] = "0.3" }
+            } else if let flowChoice = ud.string(forKey: "perfFgFlowDiv"), flowChoice == "2" {
+                env["WINMAC_METALFX_FG_FLOW_DIV"] = "2"
+            }
         }
         // Inherit WinMac.app's preset by default; only override WINMAC_SET=16gb when explicitly enabled in Leonida.
         if ud.object(forKey: "perf16gbPreset") != nil {

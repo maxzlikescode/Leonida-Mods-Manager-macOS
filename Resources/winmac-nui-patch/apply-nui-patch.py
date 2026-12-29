@@ -771,6 +771,7 @@ def patch_fg_factor(root: Path, here: Path, dry_run: bool, changed: list[str]) -
         ("bridge/fg-overlay.h", "tools/metal/bridge/fg-overlay.h"),
         ("bridge/mtl4-fx.h", "tools/metal/bridge/mtl4-fx.h"),
         ("bridge/command-errors.h", "tools/metal/bridge/command-errors.h"),
+        ("bridge/layer-hud.h", "tools/metal/bridge/layer-hud.h"),
         ("fg-projection/projected.h", "tools/metal/fg-projection/projected.h"),
     ]
     for rel_src, rel_dst in file_map:
