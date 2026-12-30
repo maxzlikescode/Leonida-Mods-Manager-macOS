@@ -39,6 +39,7 @@
 #include "coop_save_sync.hpp"
 #include "coop_script_bridge.hpp"
 #include "coop_session_health.hpp"
+#include "coop_splitscreen.hpp"
 #include "coop_vehicle_sync.hpp"
 #include "coop_voice_jitter.hpp"
 #include "coop_wanted.hpp"
@@ -118,6 +119,7 @@ static ActorSyncPool g_actor_pool;
 static AnimationSyncBlender g_anim_blender;
 static VoiceDSPProcessor g_voice_dsp;
 static VoiceJitterBuffer g_voice_jitter;
+static SplitScreenCoordinator g_splitscreen;
 static InterestManager g_interest;
 static ReliableEventChannel g_reliable;
 static MultiplayerSaveManifest g_save_manifest;
@@ -583,6 +585,41 @@ __declspec(dllexport) int LMLCoop_GetMissionGuardState(MissionGuardState* out) {
     return 1;
 }
 
+__declspec(dllexport) int LMLCoop_StartSplitScreen(
+    uint8_t p1_protag, uint8_t p1_device, int8_t p1_ctrl,
+    uint8_t p2_protag, uint8_t p2_device, int8_t p2_ctrl,
+    uint8_t layout, int connected_controllers
+) {
+    if (!g_lock_init) return static_cast<int>(SplitValidationResult::MissingDevice);
+    EnterCriticalSection(&g_lock);
+    const SplitPlayerSlot p1{p1_protag, static_cast<InputDeviceKind>(p1_device), p1_ctrl};
+    const SplitPlayerSlot p2{p2_protag, static_cast<InputDeviceKind>(p2_device), p2_ctrl};
+    const auto res = g_splitscreen.start(p1, p2, static_cast<SplitLayout>(layout), connected_controllers);
+    if (res == SplitValidationResult::Ok) {
+        g_local.flags |= kFlagSwapLocked;
+        g_contact_guard.configure(true, p1_protag);
+    }
+    LeaveCriticalSection(&g_lock);
+    return static_cast<int>(res);
+}
+
+__declspec(dllexport) void LMLCoop_StopSplitScreen(void) {
+    if (!g_lock_init) return;
+    EnterCriticalSection(&g_lock);
+    g_splitscreen.stop();
+    g_local.flags &= static_cast<uint16_t>(~kFlagSwapLocked);
+    g_contact_guard.configure(false, g_local.protagonist);
+    LeaveCriticalSection(&g_lock);
+}
+
+__declspec(dllexport) int LMLCoop_GetSplitScreenState(SplitScreenState* out) {
+    if (!out || !g_lock_init) return 0;
+    EnterCriticalSection(&g_lock);
+    *out = g_splitscreen.state();
+    LeaveCriticalSection(&g_lock);
+    return 1;
+}
+
 __declspec(dllexport) void LMLCoop_SetLocalState(
     uint32_t protagonist,
     float px, float py, float pz,
@@ -710,6 +747,7 @@ __declspec(dllexport) void LMLCoop_Reset(void) {
     g_anim_blender.reset();
     g_voice_dsp.reset();
     g_voice_jitter.reset();
+    g_splitscreen.reset();
     g_interest.reset();
     g_reliable.reset();
     g_save_manifest.reset();

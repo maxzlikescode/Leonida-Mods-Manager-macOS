@@ -2,9 +2,17 @@ import AppKit
 import SwiftUI
 
 struct MultiplayerView: View {
+    enum TabMode: String, CaseIterable, Identifiable {
+        case network = "LAN / Internet"
+        case splitScreen = "Split-Screen"
+        var id: String { rawValue }
+    }
+
     @ObservedObject var store: ModStore
     @ObservedObject var session: LocalMultiplayerSession
+    @ObservedObject var splitScreen: SplitScreenSession
 
+    @State private var activeTab: TabMode = .network
     @State private var joinCodeInput = ""
     @State private var chatDraft = ""
     @State private var nameDraft = ""
@@ -15,53 +23,77 @@ struct MultiplayerView: View {
         VStack(alignment: .leading, spacing: 0) {
             PageHeader(
                 "Multiplayer",
-                subtitle: "2-player local self-hosted sessions over localhost or LAN. No relay or external server."
+                subtitle: activeTab == .splitScreen
+                    ? "2-player local split-screen on this Mac. Same rules as LAN — unique protagonists & strict device assignment."
+                    : "2-player local self-hosted sessions over localhost or LAN. No relay or external server."
             ) {
                 HStack(spacing: 8) {
-                    StatusBadge(
-                        text: "\(session.playerCount) / \(LocalMultiplayerSession.maxPlayers) Players",
-                        color: session.isInSession ? .green : .secondary
-                    )
-                    if session.isCharacterSwapLocked {
-                        StatusBadge(text: "Swap Locked", color: .orange)
+                    if activeTab == .splitScreen {
+                        StatusBadge(
+                            text: splitScreen.isActive ? "Split-Screen Active" : "\(splitScreen.connectedControllers.count) Controller\(splitScreen.connectedControllers.count == 1 ? "" : "s")",
+                            color: splitScreen.isActive ? .green : .secondary
+                        )
+                        if splitScreen.isActive {
+                            StatusBadge(text: "Swap Locked", color: .orange)
+                        }
+                    } else {
+                        StatusBadge(
+                            text: "\(session.playerCount) / \(LocalMultiplayerSession.maxPlayers) Players",
+                            color: session.isInSession ? .green : .secondary
+                        )
+                        if session.isCharacterSwapLocked {
+                            StatusBadge(text: "Swap Locked", color: .orange)
+                        }
                     }
                 }
             }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    characterBar
-
-                    modeCard
-
-                    if session.isInSession {
-                        activeSessionCard
-                        chatAndVoiceCard
-                    } else {
-                        hostJoinGrid
-                    }
-
-                    if !session.statusMessage.isEmpty {
-                        InlineStatusText(message: session.statusMessage)
-                    }
-
-                    if !session.errorMessage.isEmpty {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
-                            Text(session.errorMessage)
-                                .font(.caption)
-                                .foregroundStyle(.primary)
+                    Picker("", selection: $activeTab) {
+                        ForEach(TabMode.allCases) { tab in
+                            Text(tab.rawValue).tag(tab)
                         }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.orange.opacity(0.12)))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.orange.opacity(0.35), lineWidth: 1))
                     }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 340)
 
-                    Text("Multiplayer uses an isolated save folder (`MultiplayerSaves/`) so normal Story saves are never overwritten. Full live 2-player world sync (remote player ped, vehicles, robberies, and protagonist-only quests across two separate game instances) requires an engine-level C++/ASI co-op sync mod — the launcher provides the lobby, Bonjour/UPnP transport, isolated save slots, voice/text chat, character selection, and the in-game swap lock.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    if activeTab == .splitScreen {
+                        splitScreenPanel
+                    } else {
+                        characterBar
+
+                        modeCard
+
+                        if session.isInSession {
+                            activeSessionCard
+                            chatAndVoiceCard
+                        } else {
+                            hostJoinGrid
+                        }
+
+                        if !session.statusMessage.isEmpty {
+                            InlineStatusText(message: session.statusMessage)
+                        }
+
+                        if !session.errorMessage.isEmpty {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.orange)
+                                Text(session.errorMessage)
+                                    .font(.caption)
+                                    .foregroundStyle(.primary)
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.orange.opacity(0.12)))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.orange.opacity(0.35), lineWidth: 1))
+                        }
+
+                        Text("Multiplayer uses an isolated save folder (`MultiplayerSaves/`) so normal Story saves are never overwritten. Full live 2-player world sync (remote player ped, vehicles, robberies, and protagonist-only quests across two separate game instances) requires an engine-level C++/ASI co-op sync mod — the launcher provides the lobby, Bonjour/UPnP transport, isolated save slots, voice/text chat, character selection, and the in-game swap lock.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .padding(24)
             }
@@ -69,12 +101,15 @@ struct MultiplayerView: View {
         .onAppear {
             nameDraft = session.playerName
             session.attachStore(store)
+            splitScreen.attachStore(store)
+            splitScreen.refreshControllers()
             if !session.hasPickedCharacterOnce {
                 showFirstLoadPicker = true
             }
         }
         .onChange(of: store.modsDir) {
             session.attachStore(store)
+            splitScreen.attachStore(store)
         }
         .sheet(isPresented: $showFirstLoadPicker) {
             CharacterSelectionModal(
@@ -105,6 +140,196 @@ struct MultiplayerView: View {
                 )
             }
         }
+    }
+
+    // MARK: - Split-Screen Panel (Same Mac, 2 Protagonists, Device Selection)
+
+    private var splitScreenPanel: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionSurface(padding: 16) {
+                HStack {
+                    Label("Split Layout", systemImage: splitScreen.layout.icon)
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { splitScreen.layout },
+                        set: { splitScreen.setLayout($0) }
+                    )) {
+                        ForEach(SplitScreenLayout.allCases) { option in
+                            Label(option.label, systemImage: option.icon).tag(option)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 240)
+
+                    Button {
+                        splitScreen.refreshControllers()
+                    } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+
+            HStack(alignment: .top, spacing: 14) {
+                splitPlayerCard(
+                    playerNumber: 1,
+                    protagonist: splitScreen.p1Protagonist,
+                    device: splitScreen.p1Device
+                )
+                splitPlayerCard(
+                    playerNumber: 2,
+                    protagonist: splitScreen.p2Protagonist,
+                    device: splitScreen.p2Device
+                )
+            }
+
+            if let error = splitScreen.validationError {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.orange.opacity(0.12)))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.orange.opacity(0.35), lineWidth: 1))
+            }
+
+            SectionSurface(padding: 16) {
+                HStack {
+                    splitViewportPreview
+                    Spacer()
+                    if splitScreen.isActive {
+                        Button(role: .destructive) {
+                            splitScreen.stopSession()
+                        } label: {
+                            Label("Stop Split-Screen", systemImage: "stop.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                    } else {
+                        Button {
+                            splitScreen.startSession()
+                        } label: {
+                            Label("Start Split-Screen", systemImage: "play.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Theme.accent)
+                        .disabled(!splitScreen.canStart)
+                    }
+                }
+            }
+
+            if !splitScreen.statusMessage.isEmpty {
+                InlineStatusText(message: splitScreen.statusMessage)
+            }
+
+            Text("Same rules as LAN apply on this Mac: Jason & Lucia cannot be duplicated, in-game character swapping and partner-only calls/texts are locked while active, and **two Keyboard & Mouse players are blocked** because macOS provides a single cursor. Connect at least one controller (DualSense, Xbox, or MFi) for Player 2.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func splitPlayerCard(playerNumber: Int, protagonist: Protagonist, device: SplitInputDevice) -> some View {
+        SectionSurface(padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    ProtagonistPortrait(protagonist: protagonist, size: 50)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Player \(playerNumber)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Text(protagonist.displayName)
+                            .font(.headline)
+                    }
+                    Spacer()
+                    StatusBadge(
+                        text: device.isKeyboardMouse ? "KB+M" : "Controller",
+                        color: device.isKeyboardMouse ? Theme.accent : .green
+                    )
+                }
+
+                Divider().opacity(0.6)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Protagonist")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        ForEach(Protagonist.allCases) { char in
+                            let selected = protagonist == char
+                            Button {
+                                splitScreen.setProtagonist(char, forPlayer: playerNumber)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    ProtagonistPortrait(protagonist: char, size: 20)
+                                    Text(char.displayName)
+                                        .font(.caption.weight(selected ? .semibold : .medium))
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(selected ? char.accent.opacity(0.18) : Color.primary.opacity(0.05))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(selected ? char.accent.opacity(0.6) : Theme.border, lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(splitScreen.isActive)
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Input Device")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Picker("", selection: Binding(
+                        get: { device },
+                        set: { splitScreen.setDevice($0, forPlayer: playerNumber) }
+                    )) {
+                        ForEach(splitScreen.availableDevices) { dev in
+                            Text(dev.label).tag(dev)
+                        }
+                    }
+                    .labelsHidden()
+                    .disabled(splitScreen.isActive)
+                }
+            }
+        }
+    }
+
+    private var splitViewportPreview: some View {
+        let p1Color = splitScreen.p1Protagonist.accent.opacity(0.28)
+        let p2Color = splitScreen.p2Protagonist.accent.opacity(0.28)
+        return Group {
+            if splitScreen.layout == .topBottom {
+                VStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 4).fill(p1Color)
+                        .overlay(Text("P1 · \(splitScreen.p1Protagonist.displayName)").font(.system(size: 9, weight: .bold)))
+                    RoundedRectangle(cornerRadius: 4).fill(p2Color)
+                        .overlay(Text("P2 · \(splitScreen.p2Protagonist.displayName)").font(.system(size: 9, weight: .bold)))
+                }
+            } else {
+                HStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 4).fill(p1Color)
+                        .overlay(Text("P1 · \(splitScreen.p1Protagonist.displayName)").font(.system(size: 9, weight: .bold)))
+                    RoundedRectangle(cornerRadius: 4).fill(p2Color)
+                        .overlay(Text("P2 · \(splitScreen.p2Protagonist.displayName)").font(.system(size: 9, weight: .bold)))
+                }
+            }
+        }
+        .frame(width: 190, height: 64)
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border, lineWidth: 0.75))
     }
 
     // MARK: - Mode Picker & Separated Save Card

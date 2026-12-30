@@ -20,6 +20,7 @@
 #include "coop_save_sync.hpp"
 #include "coop_script_bridge.hpp"
 #include "coop_session_health.hpp"
+#include "coop_splitscreen.hpp"
 #include "coop_vehicle_sync.hpp"
 #include "coop_voice_jitter.hpp"
 #include "coop_wanted.hpp"
@@ -730,6 +731,52 @@ static void test_reconciler_abi_and_input_filter() {
     std::printf("[PASS] test_reconciler_abi_and_input_filter\n");
 }
 
+static void test_split_screen_coordinator() {
+    SplitScreenCoordinator ss;
+    ss.reset();
+
+    // Reject duplicate protagonist
+    assert(SplitScreenCoordinator::validate(
+        {0, InputDeviceKind::KeyboardMouse, -1},
+        {0, InputDeviceKind::Controller, 0}, 1
+    ) == SplitValidationResult::DuplicateProtagonist);
+
+    // Reject 2x Keyboard & Mouse (single cursor constraint on macOS)
+    assert(SplitScreenCoordinator::validate(
+        {0, InputDeviceKind::KeyboardMouse, -1},
+        {1, InputDeviceKind::KeyboardMouse, -1}, 1
+    ) == SplitValidationResult::BothKeyboardMouse);
+
+    // Reject same controller index on both players
+    assert(SplitScreenCoordinator::validate(
+        {0, InputDeviceKind::Controller, 0},
+        {1, InputDeviceKind::Controller, 0}, 2
+    ) == SplitValidationResult::DuplicateController);
+
+    // Reject controller index that isn't connected
+    assert(SplitScreenCoordinator::validate(
+        {0, InputDeviceKind::KeyboardMouse, -1},
+        {1, InputDeviceKind::Controller, 1}, 1
+    ) == SplitValidationResult::InvalidController);
+
+    // Valid Side-by-Side start: KB+M (Jason) + Controller 0 (Lucia)
+    assert(ss.start(
+        {0, InputDeviceKind::KeyboardMouse, -1},
+        {1, InputDeviceKind::Controller, 0},
+        SplitLayout::SideBySide, 1
+    ) == SplitValidationResult::Ok);
+    assert(ss.state().active == 1 && ss.state().swap_locked == 1 && ss.state().block_partner_contacts == 1);
+    assert(std::fabs(ss.state().v1.w - 0.5f) < 1e-4f && std::fabs(ss.state().v2.x - 0.5f) < 1e-4f);
+
+    // Switch layout to Top/Bottom
+    ss.set_layout(SplitLayout::TopBottom);
+    assert(std::fabs(ss.state().v1.h - 0.5f) < 1e-4f && std::fabs(ss.state().v2.y - 0.5f) < 1e-4f);
+
+    ss.stop();
+    assert(ss.state().active == 0 && ss.state().swap_locked == 0);
+    std::printf("[PASS] test_split_screen_coordinator\n");
+}
+
 int main() {
     test_protocol_and_crc();
     test_hermite_interpolation_and_jitter();
@@ -749,6 +796,7 @@ int main() {
     test_interest_and_reliable_channel();
     test_save_manifest_and_diagnostics();
     test_reconciler_abi_and_input_filter();
-    std::printf("All 18 co-op netcode tests PASSED.\n");
+    test_split_screen_coordinator();
+    std::printf("All 19 co-op netcode tests PASSED.\n");
     return 0;
 }
