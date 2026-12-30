@@ -262,6 +262,17 @@ final class ModStore: ObservableObject {
                     try? fm.copyItem(at: bundled, to: syncDest)
                 }
             }
+            // Auto-install vise_game_image_bridge.dll alongside vise_core.dll so stock WinMac
+            // builds (e.g. v0.1.22+) pass the real winmac-image-*.dll base to vise_core under CrossArch.
+            let viseCoreDLL = dir.appendingPathComponent("vise_core.dll")
+            if fm.fileExists(atPath: viseCoreDLL.path) {
+                let bridgeDest = dir.appendingPathComponent("vise_game_image_bridge.dll")
+                if !fm.fileExists(atPath: bridgeDest.path),
+                   let bundled = Bundle.main.resourceURL?.appendingPathComponent("vise-bridge/vise_game_image_bridge.dll"),
+                   fm.fileExists(atPath: bundled.path) {
+                    try? fm.copyItem(at: bundled, to: bridgeDest)
+                }
+            }
             return true
         } catch {
             statusMessage = "Could not create the mods folder: \(error.localizedDescription)"
