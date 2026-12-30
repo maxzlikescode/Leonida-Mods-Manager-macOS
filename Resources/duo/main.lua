@@ -178,7 +178,10 @@ local split_last_eye = -1
 local split_p2_ped_hash = nil
 
 local function read_split_lock()
-    local ok, raw = pcall(vh.read_file, "mp_lock.json")
+    local ok, raw = pcall(vh.read_file, "split_screen.json")
+    if not ok or type(raw) ~= "string" or raw == "" then
+        ok, raw = pcall(vh.read_file, "mp_lock.json")
+    end
     if not ok or type(raw) ~= "string" or raw == "" then return false, "shared_screen", nil end
     local ok2, data = pcall(vh.json.decode, raw)
     if ok2 and type(data) == "table" then

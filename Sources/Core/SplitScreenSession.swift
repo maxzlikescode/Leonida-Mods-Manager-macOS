@@ -367,6 +367,8 @@ final class SplitScreenSession: ObservableObject {
             "max_players": 2,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else { return }
+        // Write dedicated split_screen.json so LocalMultiplayerSession.writeLockFile() can never overwrite it.
+        try? data.write(to: dir.appendingPathComponent("split_screen.json"), options: .atomic)
         try? data.write(to: dir.appendingPathComponent("mp_lock.json"), options: .atomic)
     }
 }

@@ -219,12 +219,19 @@ struct MultiplayerView: View {
                     splitViewportPreview
                     Spacer()
                     if splitScreen.isActive {
+                        Button {
+                            store.launchGameWithMods(.story)
+                        } label: {
+                            Label("Launch Game", systemImage: "gamecontroller.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Theme.accent)
                         Button(role: .destructive) {
                             splitScreen.stopSession()
                         } label: {
-                            Label("Stop Split-Screen", systemImage: "stop.fill")
+                            Label("Stop", systemImage: "stop.fill")
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.bordered)
                         .tint(.red)
                     } else {
                         Button {

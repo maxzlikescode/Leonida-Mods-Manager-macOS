@@ -788,8 +788,17 @@ final class ModStore: ObservableObject {
             root.appendingPathComponent("tools/metal/bridge/fg-settle-source.h"),
             root.appendingPathComponent("tools/metal/bridge/fg-triple-clock.h"),
         ]
+        // Auto-install split-screen.h into WinMac's bridge folder if missing.
+        let splitHeaderPath = root.appendingPathComponent("tools/metal/bridge/split-screen.h")
+        if let splitSrc = Bundle.main.resourceURL?.appendingPathComponent("winmac-split-patch/split-screen.h"),
+           fm.fileExists(atPath: splitSrc.path),
+           !fm.fileExists(atPath: splitHeaderPath.path) {
+            try? fm.copyItem(at: splitSrc, to: splitHeaderPath)
+        }
+        let splitIncluded = mbText.contains("#include \"split-screen.h\"")
         let needsBridgeRebuild = !missingFgPatch && (
-            isOlder(metalSo, than: fgDeps)
+            !splitIncluded
+            || isOlder(metalSo, than: fgDeps)
             || (fm.fileExists(atPath: arm64ccPath) && isOlder(arm64So, than: fgDeps))
         )
         let needsPatch = !mbText.contains("mod_nui_call,")
@@ -1082,7 +1091,11 @@ final class ModStore: ObservableObject {
         applyChoice("perfFrameGenProject", "WINMAC_METALFX_FG_PROJECT")
         applyChoice("perfFrameGenFactor", "WINMAC_METALFX_FG_FACTOR")
         if ud.object(forKey: "perfFrameGenAuto") != nil {
-            env["WINMAC_METALFX_FG_AUTO"] = ud.bool(forKey: "perfFrameGenAuto") ? "1" : "0"
+            let autoOn = ud.bool(forKey: "perfFrameGenAuto")
+            env["WINMAC_METALFX_FG_AUTO"] = autoOn ? "1" : "0"
+            if !autoOn {
+                env["WINMAC_METALFX_FG_HITCH_SKIP"] = "0"
+            }
         }
         let fgFactor = ud.string(forKey: "perfFrameGenFactor") ?? "default"
         let activeFgProfile = ud.string(forKey: "perfFgProfile") ?? ""
@@ -1094,7 +1107,9 @@ final class ModStore: ObservableObject {
             if activeFgProfile == fgFactor {
                 let flowChoice = ud.string(forKey: "perfFgFlowDiv") ?? (fgFactor == "4" ? "2" : "default")
                 env["WINMAC_METALFX_FG_FLOW_DIV"] = (flowChoice == "2") ? "2" : "4"
-                if env["WINMAC_METALFX_FG_HITCH_SKIP"] == nil { env["WINMAC_METALFX_FG_HITCH_SKIP"] = "1" }
+                if env["WINMAC_METALFX_FG_HITCH_SKIP"] == nil {
+                    env["WINMAC_METALFX_FG_HITCH_SKIP"] = ud.bool(forKey: "perfFrameGenAuto") ? "1" : "0"
+                }
                 if env["WINMAC_METALFX_SHARPNESS"] == nil { env["WINMAC_METALFX_SHARPNESS"] = "0.3" }
             } else if let flowChoice = ud.string(forKey: "perfFgFlowDiv"), flowChoice == "2" {
                 env["WINMAC_METALFX_FG_FLOW_DIV"] = "2"
@@ -1259,15 +1274,20 @@ final class ModStore: ObservableObject {
 
         // Wire Split-Screen Metal compositor + 4PlayersCoop ScriptHook VI host when active.
         if let mods = modsDir {
-            let lockURL = mods.appendingPathComponent("scripts/lml_duo/mp_lock.json")
-            if let data = try? Data(contentsOf: lockURL),
+            let duoDir = mods.appendingPathComponent("scripts/lml_duo", isDirectory: true)
+            let splitURL = duoDir.appendingPathComponent("split_screen.json")
+            let lockURL = duoDir.appendingPathComponent("mp_lock.json")
+            let srcURL = FileManager.default.fileExists(atPath: splitURL.path) ? splitURL : lockURL
+            if let data = try? Data(contentsOf: srcURL),
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                (json["split_screen"] as? Bool) == true {
                 let layout = (json["split_layout"] as? String) ?? "shared_screen"
                 if layout == "side_by_side" || layout == "top_bottom" {
                     env["WINMAC_SPLIT_SCREEN"] = layout
-                    let eyeFile = mods.appendingPathComponent("scripts/lml_duo/split_eye.bin")
+                    let eyeFile = duoDir.appendingPathComponent("split_eye.bin")
                     env["WINMAC_SPLIT_EYE_FILE"] = eyeFile.path
+                    // Disable FG during split-screen so metal-bridge.sh always acquires a drawable and composites both halves.
+                    env["WINMAC_METALFX_FG"] = "0"
                 } else {
                     env["WINMAC_SPLIT_SCREEN"] = nil
                     env["WINMAC_SPLIT_EYE_FILE"] = nil
