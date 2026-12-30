@@ -10,6 +10,7 @@ struct WinMacUpdateInfo: Identifiable, Equatable {
     let htmlURL: URL
     let downloadURL: URL?
     let downloadName: String?
+    let engineDownloadURL: URL?
     let publishedAt: String
 }
 
@@ -163,6 +164,21 @@ final class WinMacUpdateChecker: ObservableObject {
                 dlName = "WinMac-\(tag)-source.zip"
             }
 
+            // Also capture the matching prebuilt engine tarball so `winmac.exe` stays
+            // ABI-compatible with the rebuilt Metal bridge (prevents white-screen ABI mismatch).
+            var engineURL: URL?
+            if let assets = json["assets"] as? [[String: Any]] {
+                for asset in assets {
+                    guard let aName = asset["name"] as? String,
+                          aName.hasPrefix("WinMac-engine-"),
+                          aName.hasSuffix(".tar.xz"),
+                          let urlStr = asset["browser_download_url"] as? String,
+                          let url = URL(string: urlStr) else { continue }
+                    engineURL = url
+                    break
+                }
+            }
+
             guard isRemoteNewer(remoteTag: tag, localVersion: installedVersion) else {
                 availableUpdate = nil
                 if manual { statusMessage = "WinMac is up to date (\(installedVersion))." }
@@ -171,7 +187,8 @@ final class WinMacUpdateChecker: ObservableObject {
 
             let info = WinMacUpdateInfo(
                 tag: tag, name: name, notes: body, htmlURL: htmlURL,
-                downloadURL: dlURL, downloadName: dlName, publishedAt: published
+                downloadURL: dlURL, downloadName: dlName,
+                engineDownloadURL: engineURL, publishedAt: published
             )
             availableUpdate = info
             statusMessage = "WinMac update available: \(tag) (installed: \(installedVersion))."
@@ -441,6 +458,15 @@ final class WinMacUpdateChecker: ObservableObject {
                 return
             }
 
+            // Update winmac.exe from the matching release engine tarball so the Metal bridge ABI stays in sync.
+            if let engineURL = update.engineDownloadURL {
+                progressStage = "Updating WinMac engine (\(update.tag))…"
+                progressDetail = "Downloading matching winmac.exe to match Metal bridge ABI"
+                progressIndeterminate = true
+                progressValue = 0.89
+                await updateEngineBinary(from: engineURL, root: root, tempRoot: tempRoot)
+            }
+
             progressStage = "Reapplying Leonida patches…"
             progressDetail = "Checking headers & Metal bridges"
             progressValue = 0.94
@@ -463,6 +489,48 @@ final class WinMacUpdateChecker: ObservableObject {
             progressStage = "Update Failed"
             progressIndeterminate = false
         }
+    }
+
+    /// Downloads the release's `WinMac-engine-*.tar.xz` and replaces only `winmac.exe`
+    /// (leaving Wine prefixes and `wine-cx` intact) so it matches the updated Metal bridge ABI.
+    private func updateEngineBinary(from url: URL, root: URL, tempRoot: URL) async {
+        let fm = FileManager.default
+        let archiveURL = tempRoot.appendingPathComponent("engine.tar.xz")
+        let extractDir = tempRoot.appendingPathComponent("engine-extract", isDirectory: true)
+        var req = URLRequest(url: url)
+        req.setValue("LeonidaModLoader", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = 300
+        guard let (tmpFile, resp) = try? await URLSession.shared.download(for: req),
+              let code = (resp as? HTTPURLResponse)?.statusCode, (200...299).contains(code) else {
+            return
+        }
+        try? fm.removeItem(at: archiveURL)
+        try? fm.moveItem(at: tmpFile, to: archiveURL)
+        try? fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
+
+        let ok = await Task.detached { () -> Bool in
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+            proc.arguments = ["-xf", archiveURL.path, "-C", extractDir.path, "target/engine/x86_64-pc-windows-gnullvm/release/winmac.exe"]
+            proc.standardOutput = Pipe()
+            proc.standardError = Pipe()
+            guard (try? proc.run()) != nil else { return false }
+            proc.waitUntilExit()
+            return proc.terminationStatus == 0
+        }.value
+        guard ok else { return }
+
+        let extractedExe = extractDir.appendingPathComponent("target/engine/x86_64-pc-windows-gnullvm/release/winmac.exe")
+        let destExe = root.appendingPathComponent("target/engine/x86_64-pc-windows-gnullvm/release/winmac.exe")
+        guard fm.fileExists(atPath: extractedExe.path) else { return }
+        if fm.fileExists(atPath: destExe.path) {
+            let bak = destExe.appendingPathExtension("bak")
+            try? fm.removeItem(at: bak)
+            try? fm.copyItem(at: destExe, to: bak)
+            try? fm.removeItem(at: destExe)
+        }
+        try? fm.createDirectory(at: destExe.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? fm.copyItem(at: extractedExe, to: destExe)
     }
 
     private func backupPatchedFiles(root: URL, tag: String) -> URL? {
