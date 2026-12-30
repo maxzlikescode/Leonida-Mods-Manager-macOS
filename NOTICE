@@ -1,0 +1,16 @@
+Contains code from WinMac by sahib453 and the WinMac contributors
+https://github.com/sahib453/WinMac
+
+Licensed under GPL-3.0-or-later (see LICENSE).
+
+Adapted WinMac Pull Requests & Contributors
+------------------------------------------
+Every WinMac pull request integrated into this repository or local WinMac bridge
+is credited below to WinMac and its PR author:
+
+- PR #876 — Metal 4 Frame Generation wall/pole side-ghosting fix (`fg-settle-source.h`)
+  Author: Coderunner07 (https://github.com/sahib453/WinMac/pull/876)
+- PR #859 — `wire_resolve` steady 2x2 gather fast path (`wire-overlay.h`, `mtl4-cmd-submit.h`)
+  Author: james1238 (https://github.com/sahib453/WinMac/pull/859)
+- PR #858 — Barnes-Hut `ambient_gather` and bit-exact `ambient_hold` early-exit (`ambient-source.h`, `ambient-cache.h`, `metal-bridge.sh`)
+  Author: james1238 (https://github.com/sahib453/WinMac/pull/858)
