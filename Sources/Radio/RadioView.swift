@@ -223,13 +223,27 @@ struct RadioPageView: View {
 
             GameRadioWheel(radio: radio, compact: false)
 
-            // Playback controls & volume bar
-            HStack(spacing: 14) {
+            // Playback controls & volume bar (WaveStar / GTA6-Custom-Radio parity)
+            HStack(spacing: 12) {
+                Button { radio.previousSource() } label: {
+                    Image(systemName: "backward.end.alt.fill").font(.callout)
+                }
+                .buttonStyle(.plain)
+                .help("Previous source (,)")
+
+                Button { radio.seekBackward() } label: {
+                    Image(systemName: "gobackward.5").font(.callout)
+                }
+                .buttonStyle(.plain)
+                .disabled(radio.activeStation == .off)
+                .help("Rewind \(Int(radio.scrubStepSeconds))s (U / L2 / LT)")
+
                 Button { radio.previousTrack() } label: {
                     Image(systemName: "backward.fill").font(.title3)
                 }
                 .buttonStyle(.plain)
                 .disabled(radio.activeStation == .off)
+                .help("Previous song (- / View / Create)")
 
                 Button { radio.togglePlayPause() } label: {
                     Image(systemName: radio.isPlaying ? "pause.circle.fill" : "play.circle.fill")
@@ -238,17 +252,53 @@ struct RadioPageView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(radio.activeStation == .off)
+                .help("Play / Pause (P / Hold R3)")
 
                 Button { radio.nextTrack() } label: {
                     Image(systemName: "forward.fill").font(.title3)
                 }
                 .buttonStyle(.plain)
                 .disabled(radio.activeStation == .off)
+                .help("Next song (= / Menu / Options)")
+
+                Button { radio.seekForward() } label: {
+                    Image(systemName: "goforward.5").font(.callout)
+                }
+                .buttonStyle(.plain)
+                .disabled(radio.activeStation == .off)
+                .help("Fast-forward \(Int(radio.scrubStepSeconds))s (O / R2 / RT)")
+
+                Button { radio.nextSource() } label: {
+                    Image(systemName: "forward.end.alt.fill").font(.callout)
+                }
+                .buttonStyle(.plain)
+                .help("Next source (.)")
 
                 Divider().frame(height: 20)
 
-                Image(systemName: "speaker.wave.2.fill")
-                    .foregroundStyle(.secondary)
+                Button { radio.toggleRepeat() } label: {
+                    Image(systemName: radio.repeatEnabled ? "repeat.1.circle.fill" : "repeat")
+                        .foregroundStyle(radio.repeatEnabled ? radio.activeStation.tint : .secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Repeat song ([ / Hold X / Square)")
+
+                Button { radio.toggleShuffle() } label: {
+                    Image(systemName: "shuffle")
+                        .foregroundStyle(radio.shuffleEnabled ? radio.activeStation.tint : .secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Shuffle")
+
+                Divider().frame(height: 20)
+
+                Button { radio.volumeDown() } label: {
+                    Image(systemName: "speaker.minus.fill").font(.caption)
+                }
+                .buttonStyle(.plain)
+                .disabled(radio.activeStation != .spotify && radio.activeStation != .appleMusic)
+                .help("Volume Down (9 / B / Circle)")
+
                 Slider(
                     value: Binding(
                         get: { radio.volume },
@@ -256,13 +306,53 @@ struct RadioPageView: View {
                     ),
                     in: 0...100
                 )
-                .frame(width: 150)
+                .frame(width: 110)
                 .disabled(radio.activeStation != .spotify && radio.activeStation != .appleMusic)
+
+                Button { radio.volumeUp() } label: {
+                    Image(systemName: "speaker.plus.fill").font(.caption)
+                }
+                .buttonStyle(.plain)
+                .disabled(radio.activeStation != .spotify && radio.activeStation != .appleMusic)
+                .help("Volume Up (0 / Y / Triangle)")
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .background(Capsule().fill(Color(nsColor: .controlBackgroundColor)))
             .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+
+            // Controls preset & shortcut legend (mirrors GTA6-Custom-Radio layout)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Controls Preset")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { radio.controlsPreset },
+                        set: { radio.setControlsPreset($0) }
+                    )) {
+                        ForEach(RadioControlsPreset.allCases) { p in
+                            Text(p.label).tag(p)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 310)
+                }
+
+                HStack(spacing: 12) {
+                    controlChip("Songs", hint: chipHint(xbox: "Tap Menu/View", ps: "Tap Opt/Create", kb: "= / -"))
+                    controlChip("Source", hint: chipHint(xbox: "Hold Menu/View \(Int(radio.sourceHoldSeconds))s", ps: "Hold Opt/Create \(Int(radio.sourceHoldSeconds))s", kb: ". / ,"))
+                    controlChip("Play/Pause", hint: chipHint(xbox: "Hold RS \(Int(radio.pauseHoldSeconds))s", ps: "Hold R3 \(Int(radio.pauseHoldSeconds))s", kb: "P"))
+                    controlChip("Repeat", hint: chipHint(xbox: "Hold X \(Int(radio.repeatHoldSeconds))s", ps: "Hold □ \(Int(radio.repeatHoldSeconds))s", kb: "["))
+                    controlChip("Volume", hint: chipHint(xbox: "Y / B", ps: "△ / ○", kb: "0 / 9"))
+                    controlChip("Seek ±\(Int(radio.scrubStepSeconds))s", hint: chipHint(xbox: "RT / LT", ps: "R2 / L2", kb: "O / U"))
+                }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
 
             HStack(spacing: 10) {
                 Button("Browse YouTube Music") { mode = .youtubeMusic }
@@ -286,6 +376,30 @@ struct RadioPageView: View {
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
         }
+    }
+
+    private func chipHint(xbox: String, ps: String, kb: String) -> String {
+        switch radio.controlsPreset {
+        case .xbox: return xbox
+        case .dualsense: return ps
+        case .keyboard: return kb
+        case .auto, .custom: return "\(kb) · \(xbox)"
+        }
+    }
+
+    private func controlChip(_ title: String, hint: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.secondary)
+            Text(hint)
+                .font(.system(size: 10, design: .monospaced).weight(.semibold))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.045)))
     }
 }
 

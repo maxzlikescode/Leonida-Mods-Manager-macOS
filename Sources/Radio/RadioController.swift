@@ -2,6 +2,26 @@ import AppKit
 import Foundation
 import SwiftUI
 
+enum RadioControlsPreset: String, CaseIterable, Identifiable {
+    case auto = "auto"
+    case xbox = "xbox"
+    case dualsense = "dualsense"
+    case keyboard = "keyboard"
+    case custom = "custom"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .auto: return "Auto"
+        case .xbox: return "Xbox"
+        case .dualsense: return "DualSense"
+        case .keyboard: return "Keyboard"
+        case .custom: return "Custom"
+        }
+    }
+}
+
 enum RadioStation: String, CaseIterable, Identifiable {
     case spotify = "Spotify"
     case youtubeMusic = "YouTube Music"
@@ -66,12 +86,148 @@ final class RadioController: ObservableObject {
     @Published var spotifyInstalled: Bool = false
     @Published var musicInstalled: Bool = false
 
+    // GTA6-Custom-Radio style controls preset & playback modifiers
+    @Published var controlsPreset: RadioControlsPreset = .auto
+    @Published var repeatEnabled: Bool = false
+    @Published var shuffleEnabled: Bool = true
+    @Published var scrubStepSeconds: Double = 5
+    @Published var volumeStep: Double = 5
+    @Published var pauseHoldSeconds: Double = 2
+    @Published var repeatHoldSeconds: Double = 2
+    @Published var sourceHoldSeconds: Double = 4
+
     private var timer: Timer?
     private var isPolling = false
 
     init() {
         spotifyInstalled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.spotify.client") != nil
         musicInstalled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Music") != nil
+        if let raw = UserDefaults.standard.string(forKey: "radioControlsPreset"),
+           let preset = RadioControlsPreset(rawValue: raw) {
+            controlsPreset = preset
+        }
+        if UserDefaults.standard.object(forKey: "radioScrubStep") != nil {
+            scrubStepSeconds = max(1, min(20, UserDefaults.standard.double(forKey: "radioScrubStep")))
+        }
+        if UserDefaults.standard.object(forKey: "radioVolumeStep") != nil {
+            volumeStep = max(1, min(10, UserDefaults.standard.double(forKey: "radioVolumeStep")))
+        }
+    }
+
+    func setControlsPreset(_ preset: RadioControlsPreset) {
+        controlsPreset = preset
+        UserDefaults.standard.set(preset.rawValue, forKey: "radioControlsPreset")
+        statusNote = "Controls preset set to \(preset.label)."
+    }
+
+    func nextSource() {
+        let all = RadioStation.allCases
+        guard let idx = all.firstIndex(of: activeStation) else {
+            selectStation(.spotify)
+            return
+        }
+        selectStation(all[(idx + 1) % all.count])
+    }
+
+    func previousSource() {
+        let all = RadioStation.allCases
+        guard let idx = all.firstIndex(of: activeStation) else {
+            selectStation(.spotify)
+            return
+        }
+        selectStation(all[(idx - 1 + all.count) % all.count])
+    }
+
+    func toggleRepeat() {
+        repeatEnabled.toggle()
+        let on = repeatEnabled
+        let station = activeStation
+        statusNote = on ? "Repeat song: ON" : "Repeat song: OFF"
+        Task.detached(priority: .userInitiated) {
+            switch station {
+            case .spotify:
+                _ = Self.runAppleScript("if application \"Spotify\" is running then tell application \"Spotify\" to set repeating to \(on)")
+            case .appleMusic:
+                let mode = on ? "one" : "off"
+                _ = Self.runAppleScript("if application \"Music\" is running then tell application \"Music\" to set song repeat to \(mode)")
+            default:
+                break
+            }
+        }
+    }
+
+    func toggleShuffle() {
+        shuffleEnabled.toggle()
+        let on = shuffleEnabled
+        let station = activeStation
+        statusNote = on ? "Shuffle: ON" : "Shuffle: OFF"
+        Task.detached(priority: .userInitiated) {
+            switch station {
+            case .spotify:
+                _ = Self.runAppleScript("if application \"Spotify\" is running then tell application \"Spotify\" to set shuffling to \(on)")
+            case .appleMusic:
+                _ = Self.runAppleScript("if application \"Music\" is running then tell application \"Music\" to set shuffle enabled to \(on)")
+            default:
+                break
+            }
+        }
+    }
+
+    func seek(by seconds: Double) {
+        let delta = seconds
+        let station = activeStation
+        statusNote = delta >= 0 ? "Seek +\(Int(delta))s" : "Seek \(Int(delta))s"
+        Task.detached(priority: .userInitiated) {
+            switch station {
+            case .spotify:
+                _ = Self.runAppleScript("""
+                    if application "Spotify" is running then
+                        tell application "Spotify"
+                            set p to player position + (\(delta))
+                            if p < 0 then set p to 0
+                            set player position to p
+                        end tell
+                    end if
+                """)
+            case .appleMusic:
+                _ = Self.runAppleScript("""
+                    if application "Music" is running then
+                        tell application "Music"
+                            set p to player position + (\(delta))
+                            if p < 0 then set p to 0
+                            set player position to p
+                        end tell
+                    end if
+                """)
+            default:
+                break
+            }
+        }
+    }
+
+    func seekForward() { seek(by: scrubStepSeconds) }
+    func seekBackward() { seek(by: -scrubStepSeconds) }
+    func volumeUp() { setVolume(volume + volumeStep) }
+    func volumeDown() { setVolume(volume - volumeStep) }
+
+    /// Handles the GTA6-Custom-Radio keyboard preset bindings (`=`, `-`, `.`, `,`, `P`, `[`, `0`, `9`, `O`, `U`).
+    func handleKeyCommand(_ key: String) -> Bool {
+        guard controlsPreset == .keyboard || controlsPreset == .auto || controlsPreset == .custom else {
+            return false
+        }
+        switch key.lowercased() {
+        case "=": nextTrack(); return true
+        case "-": previousTrack(); return true
+        case ".": nextSource(); return true
+        case ",": previousSource(); return true
+        case "p": togglePlayPause(); return true
+        case "[": toggleRepeat(); return true
+        case "0": volumeUp(); return true
+        case "9": volumeDown(); return true
+        case "o": seekForward(); return true
+        case "u": seekBackward(); return true
+        default: return false
+        }
     }
 
     func startPolling() {
