@@ -1040,17 +1040,39 @@
         </div>
       </section>
 
-      <!-- 03: ONLINE MODE -->
-      <section class="slide wash-coral">
+      <!-- 03: LOCAL & INTERNET MULTIPLAYER -->
+      <section class="slide wash-pink">
         <div class="wrap split">
           <div class="reveal from-left">
-            <span class="slide-num">03 / ONLINE MODE</span>
+            <span class="slide-num">03 / LOCAL &amp; INTERNET MULTIPLAYER</span>
+            <h2 class="sec-title">Self-hosted 2-player<br>co-op, zero servers.</h2>
+            <p class="body-copy">
+              Host a private 2-player Jason &amp; Lucia session directly from your Mac — no cloud relay or external server needed. Use 6-letter Bonjour codes on the same Wi-Fi/Mac, or automatic UPnP port forwarding with masked codes over the internet. Everything travels end-to-end encrypted with <code>X25519 + AES-256-GCM</code>.
+            </p>
+          </div>
+          <div class="spec-list reveal from-right d1">
+            <div class="kv"><span>LAN &amp; Same Mac</span><strong>6-letter Bonjour room codes</strong></div>
+            <div class="kv"><span>Internet Hosting</span><strong>Auto UPnP · zero cloud servers</strong></div>
+            <div class="kv"><span>Encryption</span><strong>X25519 + AES-256-GCM E2E</strong></div>
+            <div class="kv"><span>Character Pick</span><strong>Side-by-side Jason &amp; Lucia modal</strong></div>
+            <div class="kv"><span>Chat &amp; Voice</span><strong>Encrypted text &amp; 16 kHz VC + RMS</strong></div>
+            <div class="kv"><span>Save Isolation</span><strong>Separate MultiplayerSaves/ slots</strong></div>
+            <div class="kv"><span>Co-op Backend</span><strong>C++17 ASI · Hermite &amp; shared wanted</strong></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 04: ONLINE MODE -->
+      <section class="slide wash-coral">
+        <div class="wrap split rev">
+          <div class="reveal from-right">
+            <span class="slide-num">04 / ONLINE MODE</span>
             <h2 class="sec-title">Multiplayer right<br>inside the window.</h2>
             <p class="body-copy">
               Browse servers and connect with native Web UI rendering inside WinMac via the bundled <code>WKWebView</code> NUI bridge. Story Mode mods are automatically parked while you play online, with a 5-second rules agreement before connecting.
             </p>
           </div>
-          <div class="spec-list reveal from-right d1">
+          <div class="spec-list reveal from-left d1">
             <div class="kv"><span>UI Bridge</span><strong>Native macOS WKWebView NUI</strong></div>
             <div class="kv"><span>Isolation</span><strong>Auto-parks Story Mode mods</strong></div>
             <div class="kv"><span>Server Browser</span><strong>Built-in FasterMP (SixM) tab</strong></div>
@@ -1062,12 +1084,12 @@
         </div>
       </section>
 
-      <!-- 04: SAVES, KEYBINDS & 3D KEYBOARD -->
+      <!-- 05: SAVES, KEYBINDS & 3D KEYBOARD -->
       <section class="slide wash-violet">
         <div class="wrap">
-          <div class="split rev">
-            <div class="reveal from-right">
-              <span class="slide-num">04 / SAVES &amp; CONTROLS</span>
+          <div class="split">
+            <div class="reveal from-left">
+              <span class="slide-num">05 / SAVES &amp; CONTROLS</span>
               <h2 class="sec-title">Saves, keybinds,<br>and a 3D keyboard.</h2>
               <p class="body-copy">
                 Edit active saves, switch between curated progress presets, and restore backups whenever you want. Remap mod and HUD hotkeys visually using the interactive 3D keyboard view, plus dedicated Jason &amp; Lucia companion controls.
@@ -1090,7 +1112,7 @@
       <section class="slide wash-pink">
         <div class="wrap split">
           <div class="reveal from-left">
-            <span class="slide-num">05 / PRESENCE &amp; LOGS</span>
+            <span class="slide-num">06 / PRESENCE &amp; LOGS</span>
             <h2 class="sec-title">Rich Presence &amp;<br>live diagnostics.</h2>
             <p class="body-copy">
               Show your live location, vehicle, radio station, and completion percentage on Discord via ViceLua. Inspect <code>mod-loader-last.log</code>, crash traces, and active themes directly inside the app — with the floating rail movable to either side.
@@ -1143,7 +1165,7 @@
       <section class="slide wash-cyan">
         <div class="wrap split rev">
           <div class="reveal from-right">
-            <span class="slide-num">06 / PATCHER &amp; SAFETY</span>
+            <span class="slide-num">07 / PATCHER &amp; SAFETY</span>
             <h2 class="sec-title">Patches that<br>heal themselves.</h2>
             <p class="body-copy">
               Apply WinMac patches right from the Setup Wizard. Whenever a WinMac update overwrites them, Leonida detects it, reapplies the patches, and rebuilds both x86-64 and CrossArch Metal bridges automatically — plus warns pre-launch if <code>winmac.exe</code> is ARM64.
@@ -1165,7 +1187,7 @@
       <section class="slide wash-coral">
         <div class="wrap split">
           <div class="reveal from-left">
-            <span class="slide-num">07 / FRAME GENERATION</span>
+            <span class="slide-num">08 / FRAME GENERATION</span>
             <div class="fg-readout" id="fg-readout">FG 4x · 100 Hz</div>
             <p class="body-copy">
               Includes bundled 3× / 4× Metal bridge support, a live HUD badge, adaptive luma sharpening, and smooth auto-transitioning from 4× to 3× when heavy scenes spike frame times.
@@ -1189,7 +1211,7 @@
       <section class="slide wash-violet">
         <div class="wrap split rev">
           <div class="reveal from-right">
-            <span class="slide-num">08 / ACHIEVEMENTS</span>
+            <span class="slide-num">09 / ACHIEVEMENTS</span>
             <h2 class="sec-title">Xbox or PS5.<br>Your choice.</h2>
             <p class="body-copy">
               Pick one platform with isolated progress storage and a switch safeguard. Auto-tracks vehicles, regions, speed, and wanted level via ViceLua, backfills story progress from your save headers, and pops an authentic unlock toast over the game.
@@ -1214,7 +1236,7 @@
       <section class="slide wash-pink" id="app-ui">
         <div class="wrap">
           <div class="reveal" style="margin-bottom:28px;">
-            <span class="slide-num">09 / INTERACTIVE APP PREVIEW</span>
+            <span class="slide-num">10 / INTERACTIVE APP PREVIEW</span>
             <h2 class="sec-title">Try the actual UI.</h2>
             <p class="body-copy" style="margin-bottom:0;">Click sidebar tabs, flip the rail left or right, switch themes, and toggle mods directly inside this interactive preview of Leonida Mod Manager.</p>
           </div>
