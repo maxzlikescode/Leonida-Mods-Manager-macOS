@@ -352,6 +352,8 @@ final class ModStore: ObservableObject {
                 let lower = name.lowercased()
                 let ext = (name as NSString).pathExtension.lowercased()
                 guard ext == "dll" || ext == "asi" else { continue }
+                // Hide internal backend plugins from the Mods list.
+                if lower == "lml_coop_sync.asi" { continue }
                 let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
                 guard vals?.isRegularFile == true else { continue }
                 let size = Int64(vals?.fileSize ?? 0)

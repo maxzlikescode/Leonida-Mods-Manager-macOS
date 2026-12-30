@@ -112,3 +112,57 @@ end
 vh.every(1500, function()
     apply_all(false)
 end)
+
+-- Multiplayer in-game protagonist swap lock (reads mp_lock.json written by LocalMultiplayerSession).
+local CHAR_WHEEL_ACTION = 0x972F8D1E -- character wheel (same hash used by ui_kit_game.luau)
+local mp_swap_locked = false
+local mp_was_locked = false
+local mp_in_forced_solo = false
+local mp_prev_partner_active = nil
+
+local function read_mp_lock()
+    local ok, raw = pcall(vh.read_file, "mp_lock.json")
+    if not ok or type(raw) ~= "string" or raw == "" then return false, false end
+    local ok2, data = pcall(vh.json.decode, raw)
+    if ok2 and type(data) == "table" then
+        return data.swap_disabled == true, data.in_forced_solo == true
+    end
+    return false, false
+end
+
+local function is_real_char_switch()
+    if mp_in_forced_solo then return false end
+    local sw = native("STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS")
+    if sw ~= true then return false end
+    local in_cs = native("ANIMSCENE::_IS_CUTSCENE_PLAYING")
+    if in_cs == true then return false end
+    local sw_type = native("STREAMING::GET_PLAYER_SWITCH_TYPE")
+    if type(sw_type) == "number" then
+        return sw_type == 1 or sw_type == 2 or sw_type == 4 or sw_type == 5
+    end
+    return true
+end
+
+-- Poll mp_lock.json every 500 ms so disk I/O stays off the per-frame path.
+vh.every(500, function()
+    mp_swap_locked, mp_in_forced_solo = read_mp_lock()
+    if mp_swap_locked and not mp_was_locked then
+        mp_prev_partner_active = native("PLAYER::_IS_SWITCH_PARTNER_ACTIVE")
+        native("PLAYER::_SET_IS_SWITCH_PARTNER_ACTIVE", false)
+    elseif not mp_swap_locked and mp_was_locked then
+        if mp_prev_partner_active ~= nil then
+            native("PLAYER::_SET_IS_SWITCH_PARTNER_ACTIVE", mp_prev_partner_active == true)
+            mp_prev_partner_active = nil
+        end
+    end
+    mp_was_locked = mp_swap_locked
+end)
+
+-- Disable the in-game character wheel every tick and cancel any real character switch while locked.
+vh.every(0, function()
+    if not mp_swap_locked then return end
+    native("PAD::DISABLE_CONTROL_ACTION", 0, CHAR_WHEEL_ACTION, false)
+    if is_real_char_switch() then
+        native("STREAMING::STOP_PLAYER_SWITCH")
+    end
+end)
