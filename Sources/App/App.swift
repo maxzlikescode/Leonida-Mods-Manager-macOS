@@ -99,6 +99,14 @@ struct RootView: View {
                     UpdateOverlay(store: store, target: target, animated: !noAnimations)
                 }
             }
+            .overlay(alignment: .bottomTrailing) {
+                if winmacUpdater.showProgressOverlay {
+                    winMacUpdateOverlay
+                        .padding(18)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.spring(response: 0.28, dampingFraction: 0.85), value: winmacUpdater.showProgressOverlay)
             .task {
                 await winmacUpdater.check(store: store, manual: false)
             }
@@ -117,8 +125,77 @@ struct RootView: View {
                     winmacUpdater.skipCurrentUpdate()
                 }
             } message: { info in
-                Text("WinMac \(info.tag) is available (installed: \(winmacUpdater.installedVersion)). Leonida will back up your current patched files and automatically reapply your patches & rebuild Metal bridges after updating.")
+                Text("WinMac \(info.tag) is available (installed: \(winmacUpdater.installedVersion)). Leonida will show live progress, back up your patched files, download the source update, and automatically reapply your patches & rebuild Metal bridges.")
             }
+    }
+
+    private var winMacUpdateOverlay: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                if let _ = winmacUpdater.progressError {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                } else if winmacUpdater.progressFinished {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Text(winmacUpdater.progressStage.isEmpty ? "Updating WinMac…" : winmacUpdater.progressStage)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if !winmacUpdater.progressIndeterminate && !winmacUpdater.progressFinished && winmacUpdater.progressError == nil {
+                    Text("\(Int((winmacUpdater.progressValue * 100).rounded()))%")
+                        .font(.caption.monospacedDigit().weight(.bold))
+                        .foregroundStyle(activeTheme.accent)
+                }
+            }
+
+            if winmacUpdater.progressError == nil {
+                if winmacUpdater.progressIndeterminate {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                        .tint(activeTheme.accent)
+                } else {
+                    ProgressView(value: winmacUpdater.progressValue, total: 1.0)
+                        .progressViewStyle(.linear)
+                        .tint(winmacUpdater.progressFinished ? .green : activeTheme.accent)
+                }
+            }
+
+            HStack {
+                Text(winmacUpdater.progressError ?? winmacUpdater.progressDetail)
+                    .font(.caption)
+                    .foregroundStyle(winmacUpdater.progressError != nil ? .orange : .secondary)
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                if winmacUpdater.isInstalling {
+                    Button("Cancel") { winmacUpdater.cancelInstall() }
+                        .controlSize(.mini)
+                        .buttonStyle(.bordered)
+                } else {
+                    Button("Dismiss") { winmacUpdater.dismissOverlay() }
+                        .controlSize(.mini)
+                        .buttonStyle(.borderedProminent)
+                        .tint(winmacUpdater.progressFinished ? .green : .secondary)
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 360)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    winmacUpdater.progressError != nil
+                        ? Color.orange.opacity(0.55)
+                        : (winmacUpdater.progressFinished ? Color.green.opacity(0.55) : Theme.border),
+                    lineWidth: 1
+                )
+        )
+        .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
     }
 
     private var rootLayout: some View {
@@ -1542,6 +1619,25 @@ private struct SettingsView: View {
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)
                             .disabled(winmacUpdater.isInstalling)
+                        }
+                    }
+                    if winmacUpdater.isInstalling || winmacUpdater.progressFinished {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if winmacUpdater.progressIndeterminate {
+                                ProgressView().progressViewStyle(.linear)
+                            } else {
+                                ProgressView(value: winmacUpdater.progressValue, total: 1.0)
+                                    .progressViewStyle(.linear)
+                                    .tint(winmacUpdater.progressFinished ? .green : Theme.accent)
+                            }
+                            HStack {
+                                Text(winmacUpdater.progressStage)
+                                    .font(.caption2.weight(.semibold))
+                                Spacer()
+                                Text(winmacUpdater.progressDetail)
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     if !winmacUpdater.statusMessage.isEmpty {

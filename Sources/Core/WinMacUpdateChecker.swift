@@ -13,9 +13,78 @@ struct WinMacUpdateInfo: Identifiable, Equatable {
     let publishedAt: String
 }
 
+/// Bridges URLSessionDownloadDelegate callbacks into async/await with live byte progress.
+private final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate {
+    private let onProgress: (Int64, Int64) -> Void
+    private var continuation: CheckedContinuation<(URL, URLResponse), Error>?
+    private var movedFileURL: URL?
+
+    init(onProgress: @escaping (Int64, Int64) -> Void) {
+        self.onProgress = onProgress
+    }
+
+    func download(request: URLRequest) async throws -> (URL, URLResponse) {
+        try await withCheckedThrowingContinuation { cont in
+            self.continuation = cont
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.timeoutIntervalForRequest = 30
+            cfg.timeoutIntervalForResource = 300
+            let session = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+            let task = session.downloadTask(with: request)
+            task.resume()
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        onProgress(totalBytesWritten, totalBytesExpectedToWrite)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
+        // Move to a temp location we own before URLSession deletes `location` upon return.
+        let fm = FileManager.default
+        let safeTemp = fm.temporaryDirectory.appendingPathComponent("lml-dl-\(UUID().uuidString).zip")
+        do {
+            try fm.moveItem(at: location, to: safeTemp)
+            self.movedFileURL = safeTemp
+        } catch {
+            continuation?.resume(throwing: error)
+            continuation = nil
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        defer {
+            session.finishTasksAndInvalidate()
+        }
+        guard let cont = continuation else { return }
+        continuation = nil
+
+        if let error {
+            cont.resume(throwing: error)
+            return
+        }
+        guard let fileURL = movedFileURL, let response = task.response else {
+            cont.resume(throwing: NSError(domain: "WinMacUpdate", code: -1, userInfo: [NSLocalizedDescriptionKey: "Download finished without a file."]))
+            return
+        }
+        cont.resume(returning: (fileURL, response))
+    }
+}
+
 /// Checks for upstream WinMac releases without overwriting the user's checkout automatically.
-/// When the user chooses to install, backs up patched files first and triggers
-/// `store.checkAndAutoRepatchWinMac()` so Leonida patches and Metal bridges are preserved.
+/// When the user chooses to install, shows a live progress bar, backs up patched files,
+/// downloads the WinMac source zipball (never `crossover-sources-*.tar.gz`), overlays files
+/// safely, and triggers `store.checkAndAutoRepatchWinMac()` so patches are preserved.
 @MainActor
 final class WinMacUpdateChecker: ObservableObject {
     static let shared = WinMacUpdateChecker()
@@ -27,8 +96,19 @@ final class WinMacUpdateChecker: ObservableObject {
     @Published var statusMessage: String = ""
     @Published var showPrompt: Bool = false
 
+    // Live progress overlay state
+    @Published var showProgressOverlay: Bool = false
+    @Published var progressValue: Double = 0 // 0.0 ... 1.0
+    @Published var progressIndeterminate: Bool = false
+    @Published var progressStage: String = ""
+    @Published var progressDetail: String = ""
+    @Published var progressError: String? = nil
+    @Published var progressFinished: Bool = false
+
     @AppStorage("winmacSkippedUpdateTag") private var skippedTag: String = ""
     @AppStorage("winmacAutoCheckUpdates") var autoCheckEnabled: Bool = true
+
+    private var installTask: Task<Void, Never>?
 
     private static let latestReleaseAPI = URL(string: "https://api.github.com/repos/sahib453/WinMac/releases/latest")!
     private static let backupFiles = [
@@ -56,7 +136,7 @@ final class WinMacUpdateChecker: ObservableObject {
         var req = URLRequest(url: Self.latestReleaseAPI)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("LeonidaModLoader", forHTTPHeaderField: "User-Agent")
-        req.timeoutInterval = 8
+        req.timeoutInterval = 10
 
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
@@ -74,25 +154,13 @@ final class WinMacUpdateChecker: ObservableObject {
             let body = (json["body"] as? String) ?? ""
             let published = String(((json["published_at"] as? String) ?? "").prefix(10))
 
-            // Prefer a .zip / .tar.gz release asset, falling back to GitHub's zipball_url.
+            // ALWAYS prefer the WinMac source zipball — never accidentally grab
+            // `crossover-sources-*.tar.gz` (~149 MB Wine source) or `.sha256` files!
             var dlURL: URL?
             var dlName: String?
-            if let assets = json["assets"] as? [[String: Any]] {
-                for asset in assets {
-                    guard let aName = asset["name"] as? String,
-                          let aURLStr = asset["browser_download_url"] as? String,
-                          let aURL = URL(string: aURLStr) else { continue }
-                    let lower = aName.lowercased()
-                    if lower.hasSuffix(".zip") || lower.hasSuffix(".tar.gz") || lower.hasSuffix(".tgz") {
-                        dlURL = aURL
-                        dlName = aName
-                        break
-                    }
-                }
-            }
-            if dlURL == nil, let zipStr = json["zipball_url"] as? String, let zipURL = URL(string: zipStr) {
+            if let zipStr = json["zipball_url"] as? String, let zipURL = URL(string: zipStr) {
                 dlURL = zipURL
-                dlName = "winmac-\(tag).zip"
+                dlName = "WinMac-\(tag)-source.zip"
             }
 
             guard isRemoteNewer(remoteTag: tag, localVersion: installedVersion) else {
@@ -124,8 +192,23 @@ final class WinMacUpdateChecker: ObservableObject {
         showPrompt = false
     }
 
-    /// Backs up current patched files, updates a git checkout (if applicable),
-    /// and re-applies all Leonida patches + rebuilds Metal bridges.
+    func dismissOverlay() {
+        showProgressOverlay = false
+        progressError = nil
+        progressFinished = false
+    }
+
+    func cancelInstall() {
+        installTask?.cancel()
+        installTask = nil
+        isInstalling = false
+        progressError = "Update cancelled."
+        progressStage = "Cancelled"
+        progressDetail = "Your existing WinMac files were not modified."
+    }
+
+    /// Backs up current patched files, updates a git checkout (if applicable) or downloads
+    /// the source zipball with a live progress bar, and reapplies all Leonida patches.
     func installUpdateKeepingPatches(store: ModStore) async {
         guard let update = availableUpdate, let root = store.repoRoot else {
             if let url = availableUpdate?.htmlURL {
@@ -137,14 +220,20 @@ final class WinMacUpdateChecker: ObservableObject {
 
         isInstalling = true
         showPrompt = false
-        defer { isInstalling = false }
+        showProgressOverlay = true
+        progressFinished = false
+        progressError = nil
+        progressIndeterminate = true
+        progressValue = 0.05
+        progressStage = "Backing up Leonida patches…"
+        progressDetail = "Saving current Metal bridge headers"
 
         // 1. Back up currently patched WinMac files so nothing is ever lost.
         let backupURL = backupPatchedFiles(root: root, tag: update.tag)
         if let backupURL {
-            statusMessage = "Backed up patches to \(backupURL.lastPathComponent). Updating WinMac..."
+            statusMessage = "Backed up patches to \(backupURL.lastPathComponent). Updating WinMac…"
         } else {
-            statusMessage = "Updating WinMac..."
+            statusMessage = "Updating WinMac…"
         }
 
         let fm = FileManager.default
@@ -152,10 +241,13 @@ final class WinMacUpdateChecker: ObservableObject {
 
         guard isGitRepo else {
             await downloadExtractAndOverlay(update: update, root: root, backupURL: backupURL, store: store)
+            isInstalling = false
             return
         }
 
         // 2. Pull upstream changes safely via git on a background task.
+        progressStage = "Pulling WinMac \(update.tag)…"
+        progressDetail = "Running git pull --ff-only"
         let (ok, output) = await Task.detached { () -> (Bool, String) in
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/git")
@@ -175,27 +267,51 @@ final class WinMacUpdateChecker: ObservableObject {
         }.value
 
         guard ok else {
-            statusMessage = "Git pull skipped (local edits or conflict). Backup kept safe. Output: \(output.suffix(120))"
+            let err = "Git pull skipped (local edits or conflict). Backup kept safe. \(output.suffix(120))"
+            statusMessage = err
+            progressError = err
+            progressStage = "Update Failed"
+            progressIndeterminate = false
+            isInstalling = false
             return
         }
 
         // 3. Immediately reapply bundled Leonida patches & rebuild Metal bridges.
+        progressStage = "Reapplying Leonida patches…"
+        progressDetail = "Checking headers & Metal bridges"
+        progressValue = 0.90
         installedVersion = detectLocalVersion(root: root)
         store.checkAndAutoRepatchWinMac()
         availableUpdate = nil
         skippedTag = ""
+        progressValue = 1.0
+        progressIndeterminate = false
+        progressFinished = true
+        progressStage = "WinMac Updated to \(installedVersion)"
+        progressDetail = "Leonida patches preserved & reapplied."
         statusMessage = "Updated WinMac to \(installedVersion) and preserved/reapplied Leonida patches!"
+        isInstalling = false
     }
 
-    /// Automatically downloads the latest release archive, extracts it, overlays files into
-    /// `root` (preserving `winmac.toml`, `bench-logs/`, and Wine prefixes), and reapplies patches.
+    /// Automatically downloads the WinMac source zipball with live byte progress, extracts it,
+    /// overlays files into `root` (preserving `winmac.toml`, `bench-logs/`, and Wine prefixes),
+    /// and reapplies patches.
     private func downloadExtractAndOverlay(update: WinMacUpdateInfo, root: URL, backupURL: URL?, store: ModStore) async {
         guard let dlURL = update.downloadURL else {
-            statusMessage = "No downloadable archive found for WinMac \(update.tag)."
+            let msg = "No downloadable source archive found for WinMac \(update.tag)."
+            statusMessage = msg
+            progressError = msg
+            progressStage = "Update Failed"
+            progressIndeterminate = false
             return
         }
 
-        statusMessage = "Downloading WinMac \(update.tag)..."
+        progressStage = "Downloading WinMac \(update.tag)…"
+        progressDetail = "Connecting to GitHub…"
+        progressIndeterminate = true
+        progressValue = 0.08
+        statusMessage = "Downloading WinMac \(update.tag)…"
+
         let fm = FileManager.default
         let tempRoot = fm.temporaryDirectory.appendingPathComponent("lml-winmac-update-\(Int(Date().timeIntervalSince1970))", isDirectory: true)
         defer { try? fm.removeItem(at: tempRoot) }
@@ -204,32 +320,56 @@ final class WinMacUpdateChecker: ObservableObject {
             try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
             var req = URLRequest(url: dlURL)
             req.setValue("LeonidaModLoader", forHTTPHeaderField: "User-Agent")
-            req.timeoutInterval = 180
-            let (tmpFile, resp) = try await URLSession.shared.download(for: req)
+            req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            req.timeoutInterval = 300
+
+            let delegate = DownloadProgressDelegate { [weak self] written, expected in
+                Task { @MainActor in
+                    guard let self else { return }
+                    let mbWritten = Double(written) / 1_048_576.0
+                    if expected > 0 {
+                        let frac = min(1.0, max(0.0, Double(written) / Double(expected)))
+                        let mbTotal = Double(expected) / 1_048_576.0
+                        self.progressIndeterminate = false
+                        // Download spans 10% -> 72% of overall progress bar
+                        self.progressValue = 0.10 + frac * 0.62
+                        self.progressDetail = String(format: "%.1f / %.1f MB (%.0f%%)", mbWritten, mbTotal, frac * 100.0)
+                    } else {
+                        self.progressIndeterminate = true
+                        self.progressDetail = String(format: "%.1f MB downloaded…", mbWritten)
+                    }
+                }
+            }
+
+            let (tmpFile, resp) = try await delegate.download(request: req)
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             guard (200...299).contains(status) else {
-                statusMessage = "Download failed (HTTP \(status)). Backup kept safe."
+                try? fm.removeItem(at: tmpFile)
+                let msg = "Download failed (HTTP \(status)). Your backup is safe."
+                statusMessage = msg
+                progressError = msg
+                progressStage = "Update Failed"
+                progressIndeterminate = false
                 return
             }
 
-            let fileName = update.downloadName ?? "winmac-\(update.tag).zip"
+            let fileName = update.downloadName ?? "WinMac-\(update.tag)-source.zip"
             let archiveURL = tempRoot.appendingPathComponent(fileName)
             try fm.moveItem(at: tmpFile, to: archiveURL)
 
-            statusMessage = "Extracting WinMac \(update.tag)..."
+            progressStage = "Extracting WinMac \(update.tag)…"
+            progressDetail = "Unpacking source archive"
+            progressIndeterminate = true
+            progressValue = 0.76
+            statusMessage = "Extracting WinMac \(update.tag)…"
+
             let extractDir = tempRoot.appendingPathComponent("extracted", isDirectory: true)
             try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
 
-            let lower = fileName.lowercased()
             let (okExtract, extractErr) = await Task.detached { () -> (Bool, String) in
                 let proc = Process()
-                if lower.hasSuffix(".tar.gz") || lower.hasSuffix(".tgz") {
-                    proc.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
-                    proc.arguments = ["-xzf", archiveURL.path, "-C", extractDir.path]
-                } else {
-                    proc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-                    proc.arguments = ["-x", "-k", archiveURL.path, extractDir.path]
-                }
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+                proc.arguments = ["-x", "-k", archiveURL.path, extractDir.path]
                 let pipe = Pipe()
                 proc.standardOutput = pipe
                 proc.standardError = pipe
@@ -244,11 +384,15 @@ final class WinMacUpdateChecker: ObservableObject {
             }.value
 
             guard okExtract else {
-                statusMessage = "Extraction failed: \(extractErr.suffix(120))"
+                let msg = "Extraction failed: \(extractErr.suffix(120))"
+                statusMessage = msg
+                progressError = msg
+                progressStage = "Update Failed"
+                progressIndeterminate = false
                 return
             }
 
-            // Unwrap single top-level folder (standard GitHub zipball/release layout).
+            // Unwrap single top-level folder (standard GitHub zipball layout).
             let entries = (try? fm.contentsOfDirectory(at: extractDir, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
             let sourceRoot: URL
             if entries.count == 1,
@@ -258,8 +402,11 @@ final class WinMacUpdateChecker: ObservableObject {
                 sourceRoot = extractDir
             }
 
-            statusMessage = "Installing WinMac \(update.tag) files..."
-            // rsync safely updates files while preserving user config, logs, and Wine prefixes.
+            progressStage = "Installing WinMac \(update.tag)…"
+            progressDetail = "Updating files while preserving config & Wine prefix"
+            progressValue = 0.86
+            statusMessage = "Installing WinMac \(update.tag) files…"
+
             let (okSync, syncErr) = await Task.detached { () -> (Bool, String) in
                 let proc = Process()
                 proc.executableURL = URL(fileURLWithPath: "/usr/bin/rsync")
@@ -267,7 +414,7 @@ final class WinMacUpdateChecker: ObservableObject {
                     "-a",
                     "--exclude=winmac.toml",
                     "--exclude=bench-logs/",
-                    "--exclude=target/wineprefix*",
+                    "--exclude=target/",
                     "--exclude=.git/",
                     sourceRoot.path + "/",
                     root.path + "/",
@@ -286,18 +433,35 @@ final class WinMacUpdateChecker: ObservableObject {
             }.value
 
             guard okSync else {
-                statusMessage = "Failed to replace WinMac files: \(syncErr.suffix(120))"
+                let msg = "Failed to replace WinMac files: \(syncErr.suffix(120))"
+                statusMessage = msg
+                progressError = msg
+                progressStage = "Update Failed"
+                progressIndeterminate = false
                 return
             }
 
+            progressStage = "Reapplying Leonida patches…"
+            progressDetail = "Checking headers & Metal bridges"
+            progressValue = 0.94
             installedVersion = update.tag
             store.checkAndAutoRepatchWinMac()
             availableUpdate = nil
             skippedTag = ""
-            let note = backupURL != nil ? " (backup saved)" : ""
-            statusMessage = "Automatically updated WinMac to \(update.tag) and reapplied Leonida patches\(note)!"
+
+            let note = backupURL != nil ? "Backup saved & patches reapplied." : "Patches reapplied."
+            progressValue = 1.0
+            progressIndeterminate = false
+            progressFinished = true
+            progressStage = "WinMac Updated to \(update.tag)"
+            progressDetail = note
+            statusMessage = "Automatically updated WinMac to \(update.tag) and reapplied Leonida patches!"
         } catch {
-            statusMessage = "Automatic update failed: \(error.localizedDescription)"
+            let msg = "Automatic update failed: \(error.localizedDescription)"
+            statusMessage = msg
+            progressError = msg
+            progressStage = "Update Failed"
+            progressIndeterminate = false
         }
     }
 
@@ -328,7 +492,6 @@ final class WinMacUpdateChecker: ObservableObject {
         guard let root else { return "Not found" }
         let fm = FileManager.default
 
-        // Try git describe --tags --abbrev=0 first if inside a git repo.
         if fm.fileExists(atPath: root.appendingPathComponent(".git").path) {
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/git")
@@ -347,7 +510,6 @@ final class WinMacUpdateChecker: ObservableObject {
             }
         }
 
-        // Fallback: workspace version from Cargo.toml
         let cargoPath = root.appendingPathComponent("Cargo.toml")
         if let text = try? String(contentsOf: cargoPath, encoding: .utf8) {
             if let range = text.range(of: #"version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+[^"]*)""#, options: .regularExpression) {
