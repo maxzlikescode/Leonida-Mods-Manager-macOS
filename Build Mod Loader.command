@@ -13,6 +13,7 @@ swiftc -target arm64-apple-macosx15.0 -O \
     "$src/Core/FileHash.swift" \
     "$src/Core/QoL.swift" \
     "$src/Core/Updater.swift" \
+    "$src/Core/WinMacUpdateChecker.swift" \
     "$src/Core/BundledDependencies.swift" \
     "$src/Core/WebViewBridge.swift" \
     "$src/Core/Comfort.swift" \
@@ -36,6 +37,7 @@ swiftc -target arm64-apple-macosx15.0 -O \
     "$src/Core/UPnPPortMapper.swift" \
     "$src/Core/MPTransportCrypto.swift" \
     "$src/Core/LocalMultiplayerSession.swift" \
+    "$src/Core/SplitScreenSession.swift" \
     "$src/Views/MultiplayerView.swift" \
     "$src/Views/OnlineView.swift" \
     "$src/Views/JasonLuciaView.swift" \

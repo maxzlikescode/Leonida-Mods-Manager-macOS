@@ -77,10 +77,12 @@ struct LeonidaModLoaderApp: App {
 struct RootView: View {
     @ObservedObject var store: ModStore
     @StateObject private var multiplayer = LocalMultiplayerSession()
+    @StateObject private var splitScreen = SplitScreenSession()
     @ObservedObject var sixmMonitor: SixMUIMonitor
     let rpc: RichPresence
     @ObservedObject private var achievements = AchievementStore.shared
     @ObservedObject private var themeManager = ThemeManager.shared
+    @ObservedObject private var winmacUpdater = WinMacUpdateChecker.shared
     @Environment(\.openWindow) private var openWindow
     @State private var selection: SidebarSection = .mods
     @AppStorage("playSeconds") private var playSeconds = 0
@@ -96,6 +98,26 @@ struct RootView: View {
                 if store.updateVersion != nil {
                     UpdateOverlay(store: store, target: target, animated: !noAnimations)
                 }
+            }
+            .task {
+                await winmacUpdater.check(store: store, manual: false)
+            }
+            .alert(
+                "WinMac Update Available",
+                isPresented: $winmacUpdater.showPrompt,
+                presenting: winmacUpdater.availableUpdate
+            ) { info in
+                Button("Install & Keep Patches") {
+                    Task { await winmacUpdater.installUpdateKeepingPatches(store: store) }
+                }
+                Button("View Release") {
+                    NSWorkspace.shared.open(info.htmlURL)
+                }
+                Button("Not Now", role: .cancel) {
+                    winmacUpdater.skipCurrentUpdate()
+                }
+            } message: { info in
+                Text("WinMac \(info.tag) is available (installed: \(winmacUpdater.installedVersion)). Leonida will back up your current patched files and automatically reapply your patches & rebuild Metal bridges after updating.")
             }
     }
 
@@ -550,7 +572,7 @@ struct RootView: View {
             case .mods:
                 ModsPageView(store: store, sixmMonitor: sixmMonitor)
             case .multiplayer:
-                MultiplayerView(store: store, session: multiplayer)
+                MultiplayerView(store: store, session: multiplayer, splitScreen: splitScreen)
             case .online:
                 OnlineView(store: store)
             case .duo:
@@ -1282,6 +1304,7 @@ private struct SettingsView: View {
     @ObservedObject var store: ModStore
     @Binding var showSetupWizard: Bool
     @ObservedObject private var themeManager = ThemeManager.shared
+    @ObservedObject private var winmacUpdater = WinMacUpdateChecker.shared
     @State private var category: SettingsCategory = .appearance
     @AppStorage("appearance") private var appearance = "dark"
     @AppStorage("noAnimations") private var noAnimations = false
@@ -1491,6 +1514,42 @@ private struct SettingsView: View {
                         .toggleStyle(.switch).controlSize(.small)
                     Text("Routes ViceHook, Kerosene, and ViceDash overlays onto the native Metal layer so they render cleanly in fullscreen.")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
+            SectionSurface(title: "WinMac Updates", systemImage: "arrow.triangle.2.circlepath") {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Installed: \(winmacUpdater.installedVersion)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Toggle("Check automatically", isOn: $winmacUpdater.autoCheckEnabled)
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+                    HStack(spacing: 8) {
+                        Button(winmacUpdater.isChecking ? "Checking..." : "Check for WinMac Updates") {
+                            Task { await winmacUpdater.check(store: store, manual: true) }
+                        }
+                        .controlSize(.small)
+                        .disabled(winmacUpdater.isChecking || winmacUpdater.isInstalling)
+
+                        if let update = winmacUpdater.availableUpdate {
+                            Button("Install \(update.tag) & Keep Patches") {
+                                Task { await winmacUpdater.installUpdateKeepingPatches(store: store) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(winmacUpdater.isInstalling)
+                        }
+                    }
+                    if !winmacUpdater.statusMessage.isEmpty {
+                        InlineStatusText(message: winmacUpdater.statusMessage)
+                    }
+                    Text("Never installs automatically. Choosing Install backs up your patched WinMac files, updates safely, and reapplies Leonida patches.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -1708,6 +1767,7 @@ struct VirusTotalNote: View {
 struct ModIcon: View {
     let mod: InstalledMod
     @ObservedObject private var themeManager = ThemeManager.shared
+    @ObservedObject private var winmacUpdater = WinMacUpdateChecker.shared
 
     private var symbol: String {
         switch mod.tag {
@@ -1925,6 +1985,7 @@ struct AnalysisSheet: View {
 private struct SunsetMark: View {
     let live: Bool
     @ObservedObject private var themeManager = ThemeManager.shared
+    @ObservedObject private var winmacUpdater = WinMacUpdateChecker.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -1953,6 +2014,7 @@ private struct SunsetButtonStyle: ButtonStyle {
     private struct Face: View {
         let configuration: ButtonStyleConfiguration
         @ObservedObject private var themeManager = ThemeManager.shared
+    @ObservedObject private var winmacUpdater = WinMacUpdateChecker.shared
         @State private var hovering = false
         @Environment(\.isEnabled) private var enabled
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
