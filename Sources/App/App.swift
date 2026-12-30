@@ -108,6 +108,7 @@ struct RootView: View {
             }
             .animation(.spring(response: 0.28, dampingFraction: 0.85), value: winmacUpdater.showProgressOverlay)
             .task {
+                store.checkAndAutoRepatchWinMac()
                 await winmacUpdater.check(store: store, manual: false)
             }
             .alert(

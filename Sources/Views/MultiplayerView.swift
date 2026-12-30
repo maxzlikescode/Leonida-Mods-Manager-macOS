@@ -4,7 +4,7 @@ import SwiftUI
 struct MultiplayerView: View {
     enum TabMode: String, CaseIterable, Identifiable {
         case network = "LAN / Internet"
-        case splitScreen = "Split-Screen"
+        case splitScreen = "Same Screen"
         var id: String { rawValue }
     }
 
@@ -24,7 +24,7 @@ struct MultiplayerView: View {
             PageHeader(
                 "Multiplayer",
                 subtitle: activeTab == .splitScreen
-                    ? "2-player local split-screen on this Mac. Same rules as LAN — unique protagonists & strict device assignment."
+                    ? "Local co-op on one Mac — choose Shared Screen or Split-Screen (Side-by-Side / Top-Bottom)."
                     : "2-player local self-hosted sessions over localhost or LAN. No relay or external server."
             ) {
                 HStack(spacing: 8) {
@@ -146,9 +146,22 @@ struct MultiplayerView: View {
 
     private var splitScreenPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "info.circle.fill")
+                    .foregroundStyle(.orange)
+                    .padding(.top, 1)
+                Text("**Live Metal Split-Screen Compositor + 4PlayersCoop Host:** Splits the presented frame into two viewports (Side-by-Side or Top/Bottom) with a 2 px divider via `split-screen.h` and boots `shvi_core.dll` (`4PlayersCoop` GPL-3.0 by vyksav) for local 2-player co-op entities & controls.")
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.orange.opacity(0.12)))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.orange.opacity(0.35), lineWidth: 1))
+
             SectionSurface(padding: 16) {
                 HStack {
-                    Label("Split Layout", systemImage: splitScreen.layout.icon)
+                    Label("Screen Mode", systemImage: splitScreen.layout.icon)
                         .font(.subheadline.weight(.semibold))
                     Spacer()
                     Picker("", selection: Binding(
@@ -160,7 +173,7 @@ struct MultiplayerView: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 240)
+                    .frame(width: 340)
 
                     Button {
                         splitScreen.refreshControllers()
@@ -371,7 +384,11 @@ struct MultiplayerView: View {
         let p1Color = splitScreen.p1Protagonist.accent.opacity(0.28)
         let p2Color = splitScreen.p2Protagonist.accent.opacity(0.28)
         return Group {
-            if splitScreen.layout == .topBottom {
+            if splitScreen.layout == .sharedScreen {
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(LinearGradient(colors: [p1Color, p2Color], startPoint: .leading, endPoint: .trailing))
+                    .overlay(Text("P1 \(splitScreen.p1Protagonist.displayName) + P2 \(splitScreen.p2Protagonist.displayName) · Shared").font(.system(size: 9, weight: .bold)))
+            } else if splitScreen.layout == .topBottom {
                 VStack(spacing: 3) {
                     RoundedRectangle(cornerRadius: 4).fill(p1Color)
                         .overlay(Text("P1 · \(splitScreen.p1Protagonist.displayName)").font(.system(size: 9, weight: .bold)))

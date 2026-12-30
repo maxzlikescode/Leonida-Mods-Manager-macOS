@@ -167,3 +167,105 @@ vh.every(0, function()
         native("STREAMING::STOP_PLAYER_SWITCH")
     end
 end)
+
+-- Alternate-frame independent dual-camera split-screen switcher.
+-- Reads `split_eye.bin` written by WinMac's Metal split-screen compositor (0 = P1, 1 = P2)
+-- and switches between Player 1's gameplay camera and a dedicated Player 2 follow camera.
+local split_active = false
+local split_layout = "shared_screen"
+local split_p2_cam = nil
+local split_last_eye = -1
+local split_p2_ped_hash = nil
+
+local function read_split_lock()
+    local ok, raw = pcall(vh.read_file, "mp_lock.json")
+    if not ok or type(raw) ~= "string" or raw == "" then return false, "shared_screen", nil end
+    local ok2, data = pcall(vh.json.decode, raw)
+    if ok2 and type(data) == "table" then
+        local layout = type(data.split_layout) == "string" and data.split_layout or "shared_screen"
+        local p2 = data.p2_protagonist
+        return data.split_screen == true and (layout == "side_by_side" or layout == "top_bottom"), layout, p2
+    end
+    return false, "shared_screen", nil
+end
+
+local function read_split_eye()
+    local ok, raw = pcall(vh.read_file, "split_eye.bin")
+    if not ok or type(raw) ~= "string" or #raw < 1 then return 0 end
+    local b = string.byte(raw, 1)
+    if b == 1 then return 1 end
+    return 0
+end
+
+local function find_p2_ped(p1)
+    -- Prefer the companion protagonist entity handle when available.
+    if split_p2_ped_hash ~= nil then
+        local partner = native("PED::_GET_PERSCHAR_PED", split_p2_ped_hash)
+        if valid_handle(partner) and partner ~= p1 then return partner end
+    end
+    local alt = (native("PLAYER::_GET_PLAYER_PERSCHAR") == PERSCHAR_JASON) and PERSCHAR_LUCIA or PERSCHAR_JASON
+    local partner = native("PED::_GET_PERSCHAR_PED", alt)
+    if valid_handle(partner) and partner ~= p1 then return partner end
+    return nil
+end
+
+local function update_p2_camera(p2)
+    if not valid_handle(p2) then return false end
+    local x, y, z = native("ENTITY::GET_ENTITY_COORDS", p2, true)
+    local hdg = native("ENTITY::GET_ENTITY_HEADING", p2) or 0.0
+    if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then return false end
+    local rad = math.rad(hdg)
+    -- Third-person chase camera behind & slightly above Player 2
+    local dist = 3.8
+    local height = 1.65
+    local cx = x + math.sin(rad) * dist
+    local cy = y - math.cos(rad) * dist
+    local cz = z + height
+    if not valid_handle(split_p2_cam) or native("CAM::DOES_CAM_EXIST", split_p2_cam) ~= true then
+        split_p2_cam = native("CAM::CREATE_CAMERA_WITH_PARAMS", 0x19286A9, cx, cy, cz, -8.0, 0.0, hdg, 55.0, true, 2)
+    end
+    if not valid_handle(split_p2_cam) then return false end
+    native("CAM::SET_CAM_COORD", split_p2_cam, cx, cy, cz)
+    native("CAM::POINT_CAM_AT_COORD", split_p2_cam, x, y, z + 0.9)
+    native("CAM::SET_CAM_ACTIVE", split_p2_cam, true)
+    native("CAM::RENDER_SCRIPT_CAMS", true, false, 0, true, false)
+    return true
+end
+
+vh.every(500, function()
+    local active, layout, p2 = read_split_lock()
+    split_active = active
+    split_layout = layout
+    if p2 == "jason" then
+        split_p2_ped_hash = PERSCHAR_JASON
+    elseif p2 == "lucia" then
+        split_p2_ped_hash = PERSCHAR_LUCIA
+    else
+        split_p2_ped_hash = nil
+    end
+    if not split_active and valid_handle(split_p2_cam) then
+        native("CAM::RENDER_SCRIPT_CAMS", false, false, 0, true, false)
+        native("CAM::DESTROY_CAM", split_p2_cam, false)
+        split_p2_cam = nil
+        split_last_eye = -1
+    end
+end)
+
+vh.every(0, function()
+    if not split_active then return end
+    local eye = read_split_eye()
+    local p1 = native("PLAYER::PLAYER_PED_ID")
+    if not valid_handle(p1) then return end
+
+    if eye == 1 then
+        local p2 = find_p2_ped(p1)
+        if p2 ~= nil and update_p2_camera(p2) then
+            split_last_eye = 1
+            return
+        end
+    end
+    if split_last_eye ~= 0 then
+        native("CAM::RENDER_SCRIPT_CAMS", false, false, 0, true, false)
+        split_last_eye = 0
+    end
+end)

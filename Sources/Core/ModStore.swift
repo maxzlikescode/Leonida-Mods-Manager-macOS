@@ -794,6 +794,7 @@ final class ModStore: ObservableObject {
         )
         let needsPatch = !mbText.contains("mod_nui_call,")
             || !modsText.contains("start_sixm_copy_watcher")
+            || !modsText.contains("let (skip_all, skip_names) = skip_list_from_env();")
             || !libText.contains("pub mod nui_stage;")
             || !giText.contains("WINMAC_NO_F7_FP")
             || !runText.contains("wipe the DOS/PE header before freeing")
@@ -813,7 +814,7 @@ final class ModStore: ObservableObject {
                 p.arguments = args
                 p.currentDirectoryURL = root
                 var env = ProcessInfo.processInfo.environment
-                env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(NSHomeDirectory())/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+                env["PATH"] = "/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:/usr/local/bin:\(root.path)/target/llvm-mingw/bin:\(NSHomeDirectory())/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin"
                 p.environment = env
                 let pipe = Pipe()
                 p.standardOutput = pipe
@@ -848,7 +849,6 @@ final class ModStore: ObservableObject {
                 return
             }
             if fm.fileExists(atPath: arm64ccPath) {
-                let _ = run("/bin/sh", ["tools/macos/metal-bridge.sh", "target/metal-arm64", arm64ccPath])
                 let (s2b, o2b) = run("/usr/bin/env", ["WINMAC_BRIDGE_ARCH=arm64", "/bin/sh", "tools/macos/metal-bridge.sh", "target/metal-arm64", arm64ccPath])
                 if s2b != 0 {
                     await MainActor.run {
@@ -1081,6 +1081,9 @@ final class ModStore: ObservableObject {
         applyChoice("perfFrameGen", "WINMAC_METALFX_FG")
         applyChoice("perfFrameGenProject", "WINMAC_METALFX_FG_PROJECT")
         applyChoice("perfFrameGenFactor", "WINMAC_METALFX_FG_FACTOR")
+        if ud.object(forKey: "perfFrameGenAuto") != nil {
+            env["WINMAC_METALFX_FG_AUTO"] = ud.bool(forKey: "perfFrameGenAuto") ? "1" : "0"
+        }
         let fgFactor = ud.string(forKey: "perfFrameGenFactor") ?? "default"
         let activeFgProfile = ud.string(forKey: "perfFgProfile") ?? ""
         if fgFactor == "3" || fgFactor == "4" {
@@ -1252,6 +1255,35 @@ final class ModStore: ObservableObject {
         if let mods = modsDir {
             env["WINMAC_MODS"] = nil
             env["WINMAC_MODS_DIR"] = "Z:" + mods.path.replacingOccurrences(of: "/", with: "\\")
+        }
+
+        // Wire Split-Screen Metal compositor + 4PlayersCoop ScriptHook VI host when active.
+        if let mods = modsDir {
+            let lockURL = mods.appendingPathComponent("scripts/lml_duo/mp_lock.json")
+            if let data = try? Data(contentsOf: lockURL),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               (json["split_screen"] as? Bool) == true {
+                let layout = (json["split_layout"] as? String) ?? "shared_screen"
+                if layout == "side_by_side" || layout == "top_bottom" {
+                    env["WINMAC_SPLIT_SCREEN"] = layout
+                    let eyeFile = mods.appendingPathComponent("scripts/lml_duo/split_eye.bin")
+                    env["WINMAC_SPLIT_EYE_FILE"] = eyeFile.path
+                } else {
+                    env["WINMAC_SPLIT_SCREEN"] = nil
+                    env["WINMAC_SPLIT_EYE_FILE"] = nil
+                }
+                env["VICTORY_SCRIPTHOOK"] = "1"
+                let runtimeRoot = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                    .appendingPathComponent("Leonida Mod Loader/coop-runtime", isDirectory: true)
+                let dstShvi = runtimeRoot.appendingPathComponent("shvi", isDirectory: true)
+                if !FileManager.default.fileExists(atPath: dstShvi.appendingPathComponent("shvi_core.dll").path),
+                   let srcShvi = Bundle.main.resourceURL?.appendingPathComponent("shvi", isDirectory: true),
+                   FileManager.default.fileExists(atPath: srcShvi.path) {
+                    try? FileManager.default.createDirectory(at: runtimeRoot, withIntermediateDirectories: true)
+                    try? FileManager.default.copyItem(at: srcShvi, to: dstShvi)
+                }
+                env["VICTORY_SCRIPTHOOK_DIR"] = "Z:" + runtimeRoot.path.replacingOccurrences(of: "/", with: "\\")
+            }
         }
 
         // Only enable verbose Wine DLL load tracing when diagnostics are opted in.

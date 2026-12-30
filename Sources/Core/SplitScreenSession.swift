@@ -4,6 +4,7 @@ import GameController
 import SwiftUI
 
 enum SplitScreenLayout: String, CaseIterable, Identifiable {
+    case sharedScreen = "shared_screen"
     case sideBySide = "side_by_side"
     case topBottom = "top_bottom"
 
@@ -11,6 +12,7 @@ enum SplitScreenLayout: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
+        case .sharedScreen: return "Shared Screen"
         case .sideBySide: return "Side-by-Side"
         case .topBottom: return "Top / Bottom"
         }
@@ -18,6 +20,7 @@ enum SplitScreenLayout: String, CaseIterable, Identifiable {
 
     var icon: String {
         switch self {
+        case .sharedScreen: return "rectangle.fill"
         case .sideBySide: return "rectangle.split.2x1"
         case .topBottom: return "rectangle.split.1x2"
         }
@@ -318,12 +321,19 @@ final class SplitScreenSession: ObservableObject {
         let dir = mods.appendingPathComponent("scripts/lml_duo", isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        let v1: [String: Double] = (layout == .topBottom)
-            ? ["x": 0.0, "y": 0.0, "w": 1.0, "h": 0.5]
-            : ["x": 0.0, "y": 0.0, "w": 0.5, "h": 1.0]
-        let v2: [String: Double] = (layout == .topBottom)
-            ? ["x": 0.0, "y": 0.5, "w": 1.0, "h": 0.5]
-            : ["x": 0.5, "y": 0.0, "w": 0.5, "h": 1.0]
+        let v1: [String: Double]
+        let v2: [String: Double]
+        switch layout {
+        case .sharedScreen:
+            v1 = ["x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0]
+            v2 = ["x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0]
+        case .topBottom:
+            v1 = ["x": 0.0, "y": 0.0, "w": 1.0, "h": 0.5]
+            v2 = ["x": 0.0, "y": 0.5, "w": 1.0, "h": 0.5]
+        case .sideBySide:
+            v1 = ["x": 0.0, "y": 0.0, "w": 0.5, "h": 1.0]
+            v2 = ["x": 0.5, "y": 0.0, "w": 0.5, "h": 1.0]
+        }
         let isFreeRoam = (mode == .freeRoam)
 
         let payload: [String: Any] = [

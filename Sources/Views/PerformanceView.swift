@@ -121,6 +121,7 @@ struct PerformanceView: View {
     @AppStorage("perfFrameGen") private var frameGen = "default"
     @AppStorage("perfFrameGenProject") private var frameGenProject = "default"
     @AppStorage("perfFrameGenFactor") private var frameGenFactor = "default"
+    @AppStorage("perfFrameGenAuto") private var frameGenAuto = false
     @AppStorage("perfFgFlowDiv") private var fgFlowDiv = "default"
     @AppStorage("perfFgProfile") private var fgProfile = ""
     @State private var pendingFgProfileFactor: String? = nil
@@ -997,6 +998,12 @@ struct PerformanceView: View {
                             fgFlowDiv = "default"
                         }
                     }
+                    Divider().opacity(0.6)
+                    toggleRow(
+                        title: "Auto-Downshift (4× → 3×)",
+                        subtitle: "Off locks 4× strictly. On drops 4× to 3× when base frame times spike above 68 ms and returns below 48 ms.",
+                        isOn: $frameGenAuto
+                    )
                     .alert(
                         "Apply \(pendingFgProfileFactor ?? "4")× FG Profile?",
                         isPresented: Binding(

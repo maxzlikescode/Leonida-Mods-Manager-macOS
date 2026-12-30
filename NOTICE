@@ -14,3 +14,7 @@ is credited below to WinMac and its PR author:
   Author: james1238 (https://github.com/sahib453/WinMac/pull/859)
 - PR #858 — Barnes-Hut `ambient_gather` and bit-exact `ambient_hold` early-exit (`ambient-source.h`, `ambient-cache.h`, `metal-bridge.sh`)
   Author: james1238 (https://github.com/sahib453/WinMac/pull/858)
+
+4PlayersCoop — vyksav (https://github.com/vyksav/4PlayersCoop)
+  Licensed under GPL-3.0-or-later. Hosted ScriptHook VI startup (scripthook_host.rs)
+  and Resources/shvi/ runtime (shvi_core.dll, story_probe.asi, coop.ini).

@@ -205,6 +205,10 @@ def patch_bridge_and_nui(root: Path, here: Path, features: set[str], dry_run: bo
         mb,
         [
             (
+                "    host_memory,\n    hdr_display,\n    memory_writable,\n    release_batch,\n    alias_named,\n};",
+                "    host_memory,\n    hdr_display,\n    memory_writable,\n    release_batch,\n    alias_named,\n    mod_overlay_call,\n    mod_nui_call,\n};",
+            ),
+            (
                 "    host_memory,\n    hdr_display,\n    memory_writable,\n    release_batch,\n};",
                 "    host_memory,\n    hdr_display,\n    memory_writable,\n    release_batch,\n    mod_overlay_call,\n    mod_nui_call,\n};",
             ),
@@ -323,6 +327,10 @@ def patch_bridge_and_nui(root: Path, here: Path, features: set[str], dry_run: bo
     if replace_any_once(
         bridge_rs,
         [
+            (
+                "    HostMemory = 29,\n    HdrDisplay = 30,\n    MemoryWritable = 31,\n    ReleaseBatch = 32,\n    AliasNamed = 33,\n}",
+                "    HostMemory = 29,\n    HdrDisplay = 30,\n    MemoryWritable = 31,\n    ReleaseBatch = 32,\n    AliasNamed = 33,\n    ModOverlay = 34,\n    ModNui = 35,\n}\n\n" + shared_consts,
+            ),
             (
                 "    HostMemory = 29,\n    HdrDisplay = 30,\n    MemoryWritable = 31,\n    ReleaseBatch = 32,\n}",
                 "    HostMemory = 29,\n    HdrDisplay = 30,\n    MemoryWritable = 31,\n    ReleaseBatch = 32,\n    ModOverlay = 33,\n    ModNui = 34,\n}\n\n" + shared_consts,
@@ -504,44 +512,67 @@ def patch_mod_filter(root: Path, dry_run: bool, changed: list[str]) -> None:
 
     if replace_any_once(
         mods_rs,
-        [(
-            "    let folders: Vec<Vec<PathBuf>> = dirs\n"
-            "        .iter()\n"
-            "        .filter_map(|dir| {\n"
-            "            let entries = std::fs::read_dir(dir).ok()?;\n"
-            "            let mut files = Vec::new();\n"
-            "            for entry in entries.flatten() {\n"
-            "                let path = entry.path();\n"
-            "                if path.is_file() && (has_ext(&path, \"dll\") || has_ext(&path, \"asi\")) {\n"
-            "                    files.push(path);\n"
-            "                }\n"
-            "            }\n"
-            "            Some(files)\n"
-            "        })\n"
-            "        .collect();",
-            "    let (skip_all, skip_names) = skip_list_from_env();\n"
-            "    let online_only = online_only_from_env();\n"
-            "    let folders: Vec<Vec<PathBuf>> = dirs\n"
-            "        .iter()\n"
-            "        .filter_map(|dir| {\n"
-            "            let disabled = disabled_in_loadorder(dir);\n"
-            "            let entries = std::fs::read_dir(dir).ok()?;\n"
-            "            let mut files = Vec::new();\n"
-            "            for entry in entries.flatten() {\n"
-            "                let path = entry.path();\n"
-            "                if path.is_file() && (has_ext(&path, \"dll\") || has_ext(&path, \"asi\")) {\n"
-            "                    if should_skip_mod(&path, skip_all, &skip_names, online_only, &disabled) {\n"
-            "                        tracing::info!(path = %path.display(), online_only, \"mods: skipped by filter\");\n"
-            "                        continue;\n"
-            "                    }\n"
-            "                    files.push(path);\n"
-            "                }\n"
-            "            }\n"
-            "            Some(files)\n"
-            "        })\n"
-            "        .collect();",
-        )],
-        "should_skip_mod(&path,",
+        [
+            (
+                "    let folders: Vec<Vec<PathBuf>> = dirs.iter().filter_map(|dir| discover_dir(dir)).collect();",
+                "    let (skip_all, skip_names) = skip_list_from_env();\n"
+                "    let online_only = online_only_from_env();\n"
+                "    let folders: Vec<Vec<PathBuf>> = dirs\n"
+                "        .iter()\n"
+                "        .filter_map(|dir| {\n"
+                "            let disabled = disabled_in_loadorder(dir);\n"
+                "            let mut files = discover_dir(dir)?;\n"
+                "            files.retain(|path| {\n"
+                "                if should_skip_mod(path, skip_all, &skip_names, online_only, &disabled) {\n"
+                "                    tracing::info!(path = %path.display(), online_only, \"mods: skipped by filter\");\n"
+                "                    false\n"
+                "                } else {\n"
+                "                    true\n"
+                "                }\n"
+                "            });\n"
+                "            Some(files)\n"
+                "        })\n"
+                "        .collect();",
+            ),
+            (
+                "    let folders: Vec<Vec<PathBuf>> = dirs\n"
+                "        .iter()\n"
+                "        .filter_map(|dir| {\n"
+                "            let entries = std::fs::read_dir(dir).ok()?;\n"
+                "            let mut files = Vec::new();\n"
+                "            for entry in entries.flatten() {\n"
+                "                let path = entry.path();\n"
+                "                if path.is_file() && (has_ext(&path, \"dll\") || has_ext(&path, \"asi\")) {\n"
+                "                    files.push(path);\n"
+                "                }\n"
+                "            }\n"
+                "            Some(files)\n"
+                "        })\n"
+                "        .collect();",
+                "    let (skip_all, skip_names) = skip_list_from_env();\n"
+                "    let online_only = online_only_from_env();\n"
+                "    let folders: Vec<Vec<PathBuf>> = dirs\n"
+                "        .iter()\n"
+                "        .filter_map(|dir| {\n"
+                "            let disabled = disabled_in_loadorder(dir);\n"
+                "            let entries = std::fs::read_dir(dir).ok()?;\n"
+                "            let mut files = Vec::new();\n"
+                "            for entry in entries.flatten() {\n"
+                "                let path = entry.path();\n"
+                "                if path.is_file() && (has_ext(&path, \"dll\") || has_ext(&path, \"asi\")) {\n"
+                "                    if should_skip_mod(&path, skip_all, &skip_names, online_only, &disabled) {\n"
+                "                        tracing::info!(path = %path.display(), online_only, \"mods: skipped by filter\");\n"
+                "                        continue;\n"
+                "                    }\n"
+                "                    files.push(path);\n"
+                "                }\n"
+                "            }\n"
+                "            Some(files)\n"
+                "        })\n"
+                "        .collect();",
+            ),
+        ],
+        "let (skip_all, skip_names) = skip_list_from_env();",
         dry_run=dry_run,
     ):
         changed.append("apps/winmac/src/mods.rs (WINMAC_MODS_SKIP / WINMAC_MODS_ONLINE_ONLY)")
