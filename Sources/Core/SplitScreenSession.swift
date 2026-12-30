@@ -61,15 +61,31 @@ enum SplitInputDevice: Hashable, Identifiable {
 final class SplitScreenSession: ObservableObject {
     @Published var isActive: Bool = false
     @Published var layout: SplitScreenLayout = .sideBySide
+    @Published var mode: MultiplayerMode = .storyStart
     @Published var p1Protagonist: Protagonist = .jason
     @Published var p2Protagonist: Protagonist = .lucia
     @Published var p1Device: SplitInputDevice = .keyboardMouse
     @Published var p2Device: SplitInputDevice = .keyboardMouse
     @Published var connectedControllers: [SplitInputDevice] = []
     @Published var statusMessage: String = ""
+    @Published var saveStatus: String = ""
 
     private var cancellables: Set<AnyCancellable> = []
     private weak var modsStore: ModStore?
+
+    // UserDefaults keys shared with ModStore singleplayer launch prompt.
+    static let pendingPromptKey = "splitScreenPendingSingleplayerPrompt"
+    static let lastModeKey = "splitScreenLastMode"
+    static let backupOriginalPathKey = "splitScreenBackupOriginalPath"
+    static let backupFolderNameKey = "splitScreenBackupFolderName"
+
+    static var splitScreenSavesRoot: URL {
+        SavesView.savesRoot.deletingLastPathComponent().appendingPathComponent("SplitScreenSaves", isDirectory: true)
+    }
+
+    static var splitScreenBackupRoot: URL {
+        SavesView.savesRoot.deletingLastPathComponent().appendingPathComponent("SplitScreenBackups/singleplayer_backup", isDirectory: true)
+    }
 
     var availableDevices: [SplitInputDevice] {
         [.keyboardMouse] + connectedControllers
@@ -151,19 +167,27 @@ final class SplitScreenSession: ObservableObject {
         }
     }
 
+    func setMode(_ newMode: MultiplayerMode) {
+        guard !isActive else { return }
+        mode = newMode
+        prepareSplitScreenSave(for: newMode, markPendingPrompt: false)
+    }
+
     func startSession() {
         if let err = validationError {
             statusMessage = err
             return
         }
+        prepareSplitScreenSave(for: mode, markPendingPrompt: true)
         isActive = true
-        statusMessage = "Split-screen active (\(layout.label)) — \(p1Protagonist.displayName) vs \(p2Protagonist.displayName). Character swapping is locked."
+        let modeName: String = (mode == .storyHostSave) ? "Story (Current Save)" : mode.shortLabel
+        statusMessage = "Split-screen active (\(layout.label) · \(modeName)) — \(p1Protagonist.displayName) vs \(p2Protagonist.displayName). Character swapping is locked."
         writeSplitScreenConfig()
     }
 
     func stopSession() {
         isActive = false
-        statusMessage = "Split-screen stopped. Character swapping unlocked."
+        statusMessage = "Split-screen stopped. Next time you launch Singleplayer, you'll be asked whether to continue the split-screen save or restore your backed-up save."
         writeSplitScreenConfig()
     }
 
@@ -172,6 +196,120 @@ final class SplitScreenSession: ObservableObject {
         if isActive {
             writeSplitScreenConfig()
         }
+    }
+
+    // MARK: - Singleplayer Story Save Backup & Restore
+
+    func backupSingleplayerSaveIfNeeded() {
+        let fm = FileManager.default
+        guard let latest = Self.latestStorySaveFolder() else {
+            saveStatus = "No existing Singleplayer Story save found yet to back up."
+            return
+        }
+        do {
+            try fm.createDirectory(at: Self.splitScreenBackupRoot, withIntermediateDirectories: true)
+            let folderName = latest.lastPathComponent
+            let backupDst = Self.splitScreenBackupRoot.appendingPathComponent(folderName, isDirectory: true)
+            if fm.fileExists(atPath: backupDst.path) {
+                try fm.removeItem(at: backupDst)
+            }
+            try fm.copyItem(at: latest, to: backupDst)
+            let defaults = UserDefaults.standard
+            defaults.set(latest.path, forKey: Self.backupOriginalPathKey)
+            defaults.set(folderName, forKey: Self.backupFolderNameKey)
+            saveStatus = "Singleplayer Story save backed up safely to SplitScreenBackups."
+        } catch {
+            saveStatus = "Could not back up Singleplayer save: \(error.localizedDescription)"
+        }
+    }
+
+    func prepareSplitScreenSave(for targetMode: MultiplayerMode, markPendingPrompt: Bool) {
+        let fm = FileManager.default
+        let dst = Self.splitScreenSavesRoot.appendingPathComponent(targetMode.rawValue, isDirectory: true)
+        do {
+            if markPendingPrompt {
+                backupSingleplayerSaveIfNeeded()
+                let defaults = UserDefaults.standard
+                defaults.set(true, forKey: Self.pendingPromptKey)
+                defaults.set(targetMode.rawValue, forKey: Self.lastModeKey)
+            }
+            try fm.createDirectory(at: dst, withIntermediateDirectories: true)
+            if targetMode == .storyHostSave {
+                if let latest = Self.latestStorySaveFolder() {
+                    let snap = dst.appendingPathComponent("current_save_snapshot", isDirectory: true)
+                    if fm.fileExists(atPath: snap.path) { try fm.removeItem(at: snap) }
+                    try fm.copyItem(at: latest, to: snap)
+                    saveStatus = "Copied current Story save into SplitScreenSaves/\(targetMode.rawValue) (original backed up)."
+                } else {
+                    saveStatus = "Split-screen folder ready (no current Story save found yet)."
+                }
+            } else if targetMode == .freeRoam {
+                saveStatus = "Free Roam isolated in SplitScreenSaves/free_roam (story disabled, spawns at last safehouse)."
+            } else {
+                saveStatus = "Fresh Story save isolated in SplitScreenSaves/story_start (original backed up)."
+            }
+        } catch {
+            saveStatus = "Could not prepare split-screen save folder: \(error.localizedDescription)"
+        }
+    }
+
+    static func hasPendingSingleplayerPrompt() -> Bool {
+        UserDefaults.standard.bool(forKey: pendingPromptKey)
+    }
+
+    static func lastModeDisplayName() -> String {
+        let raw = UserDefaults.standard.string(forKey: lastModeKey) ?? MultiplayerMode.storyStart.rawValue
+        guard let mode = MultiplayerMode(rawValue: raw) else { return "Story" }
+        return mode == .storyHostSave ? "Story (Current Save)" : mode.shortLabel
+    }
+
+    @discardableResult
+    static func continueSplitScreenSaveStatic() -> String {
+        UserDefaults.standard.set(false, forKey: pendingPromptKey)
+        return "Continuing Split-Screen save (\(lastModeDisplayName())). Your Singleplayer backup remains safe in SplitScreenBackups."
+    }
+
+    @discardableResult
+    static func restoreSingleplayerBackupStatic() -> String {
+        let fm = FileManager.default
+        let defaults = UserDefaults.standard
+        defaults.set(false, forKey: pendingPromptKey)
+
+        guard let originalPath = defaults.string(forKey: backupOriginalPathKey),
+              let folderName = defaults.string(forKey: backupFolderNameKey) else {
+            return "No Singleplayer backup metadata found — launching existing save."
+        }
+        let backupSrc = splitScreenBackupRoot.appendingPathComponent(folderName, isDirectory: true)
+        guard fm.fileExists(atPath: backupSrc.path) else {
+            return "Singleplayer backup folder not found — launching existing save."
+        }
+        let originalURL = URL(fileURLWithPath: originalPath, isDirectory: true)
+        do {
+            try fm.createDirectory(at: originalURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if fm.fileExists(atPath: originalURL.path) {
+                try fm.removeItem(at: originalURL)
+            }
+            try fm.copyItem(at: backupSrc, to: originalURL)
+            return "Restored your backed-up Singleplayer Story save."
+        } catch {
+            return "Could not restore backup: \(error.localizedDescription)"
+        }
+    }
+
+    private static func latestStorySaveFolder() -> URL? {
+        let fm = FileManager.default
+        let root = SavesView.savesRoot
+        func children(_ url: URL) -> [URL] {
+            (try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles)) ?? []
+        }
+        func mtime(_ url: URL) -> Date {
+            (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        }
+        return children(root)
+            .flatMap { children($0.appendingPathComponent("saves")) }
+            .flatMap(children)
+            .filter { $0.lastPathComponent.hasPrefix("00000000-0000-0000-0000-") }
+            .max { mtime($0) < mtime($1) }
     }
 
     private func writeSplitScreenConfig() {
@@ -186,11 +324,22 @@ final class SplitScreenSession: ObservableObject {
         let v2: [String: Double] = (layout == .topBottom)
             ? ["x": 0.0, "y": 0.5, "w": 1.0, "h": 0.5]
             : ["x": 0.5, "y": 0.0, "w": 0.5, "h": 1.0]
+        let isFreeRoam = (mode == .freeRoam)
 
         let payload: [String: Any] = [
             "in_session": isActive,
             "split_screen": isActive,
             "split_layout": layout.rawValue,
+            "session_mode": mode.rawValue,
+            "free_roam": isActive && isFreeRoam,
+            "disable_story": isActive && isFreeRoam,
+            "disable_story_missions": isActive && isFreeRoam,
+            "disable_story_cutscenes": isActive && isFreeRoam,
+            "disable_story_calls": isActive && isFreeRoam,
+            "disable_chapter_restrictions": isActive && isFreeRoam,
+            "spawn_policy": (isActive && isFreeRoam) ? "end_of_story_last_safehouse" : "default",
+            "isolated_save_dir": "SplitScreenSaves/\(mode.rawValue)",
+            "singleplayer_backup_ready": fm.fileExists(atPath: Self.splitScreenBackupRoot.path),
             "swap_disabled": isActive,
             "block_partner_calls": isActive,
             "block_partner_texts": isActive,

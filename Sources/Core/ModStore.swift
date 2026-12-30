@@ -925,6 +925,27 @@ final class ModStore: ObservableObject {
         }
         guard prepareModsFolder() else { return }
 
+        // If the user played Split-Screen, ask whether to continue that save or restore their backed-up singleplayer save.
+        if case .story = context, SplitScreenSession.hasPendingSingleplayerPrompt() {
+            let modeLabel = SplitScreenSession.lastModeDisplayName()
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = "Split-Screen Save Detected"
+            alert.informativeText = "Your last session used Split-Screen (\(modeLabel)). Leonida backed up your original Singleplayer Story save before switching.\n\nWould you like to restore your backed-up Singleplayer save, or continue playing the split-screen save?"
+            alert.addButton(withTitle: "Restore Backed-Up Save")
+            alert.addButton(withTitle: "Continue Split-Screen Save")
+            alert.addButton(withTitle: "Cancel Launch")
+            let response = alert.runModal()
+            if response == .alertFirstButtonReturn {
+                statusMessage = SplitScreenSession.restoreSingleplayerBackupStatic()
+            } else if response == .alertSecondButtonReturn {
+                statusMessage = SplitScreenSession.continueSplitScreenSaveStatic()
+            } else {
+                statusMessage = "Launch cancelled — both saves kept safe."
+                return
+            }
+        }
+
         // Warn before launch if CrossArch/ARM64EC winmac.exe is installed with x86_64 ASI mods.
         if let arch = Self.detectedArm64WinMacExe(at: root) {
             let alert = NSAlert()

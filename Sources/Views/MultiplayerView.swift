@@ -172,6 +172,8 @@ struct MultiplayerView: View {
                 }
             }
 
+            splitModeCard
+
             HStack(alignment: .top, spacing: 14) {
                 splitPlayerCard(
                     playerNumber: 1,
@@ -231,6 +233,65 @@ struct MultiplayerView: View {
             Text("Same rules as LAN apply on this Mac: Jason & Lucia cannot be duplicated, in-game character swapping and partner-only calls/texts are locked while active, and **two Keyboard & Mouse players are blocked** because macOS provides a single cursor. Connect at least one controller (DualSense, Xbox, or MFi) for Player 2.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    private var splitModeCard: some View {
+        SectionSurface(padding: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("Session Mode", systemImage: "folder.badge.person.crop")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    StatusBadge(text: "SP Save Backed Up", color: .green)
+                }
+
+                HStack(spacing: 8) {
+                    ForEach(MultiplayerMode.allCases) { option in
+                        let selected = splitScreen.mode == option
+                        let title = option == .storyHostSave ? "Start Story from Current Save" : option.title
+                        let summary: String = {
+                            switch option {
+                            case .storyStart: return "Fresh isolated split-screen Story save."
+                            case .storyHostSave: return "Copies your current Story save (original backed up)."
+                            case .freeRoam: return "Disables story & spawns at last safehouse."
+                            }
+                        }()
+                        Button {
+                            splitScreen.setMode(option)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(title)
+                                    .font(.caption.weight(selected ? .bold : .semibold))
+                                    .foregroundStyle(selected ? Theme.accent : .primary)
+                                Text(summary)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(selected ? Theme.accent.opacity(0.14) : Color.primary.opacity(0.04))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(selected ? Theme.accent.opacity(0.6) : Theme.border, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(splitScreen.isActive)
+                        .opacity(splitScreen.isActive && !selected ? 0.5 : 1)
+                    }
+                }
+
+                if !splitScreen.saveStatus.isEmpty {
+                    Text(splitScreen.saveStatus)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
     }
 
