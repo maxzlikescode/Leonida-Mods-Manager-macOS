@@ -281,6 +281,16 @@ static void test_partner_ambient_texts_and_mission_guard() {
     assert(st.allow_scripted_switch == 0);
     assert(st.standby_mode == static_cast<uint8_t>(PartnerStandbyMode::Active));
 
+    // Free Roam sandbox disables all story mechanisms & selects end-of-story last safehouse spawn
+    mg.enter_free_roam_sandbox();
+    st = mg.state();
+    assert(st.story_disabled == 1);
+    assert(st.disable_story_cutscenes == 1);
+    assert(st.disable_story_calls_texts == 1);
+    assert(st.block_new_story_missions == 1);
+    assert(st.allow_scripted_switch == 0);
+    assert(st.spawn_policy == static_cast<uint8_t>(SpawnPolicy::EndOfStoryLastSafehouse));
+
     std::printf("[PASS] test_partner_ambient_texts_and_mission_guard\n");
 }
 

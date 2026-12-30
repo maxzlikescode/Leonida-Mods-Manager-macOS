@@ -1303,6 +1303,7 @@ final class LocalMultiplayerSession: ObservableObject {
                 }
             }
         }
+        let isFreeRoam = (mode == .freeRoam)
         let payload: [String: Any] = [
             "in_session": isInSession,
             "swap_disabled": isCharacterSwapLocked,
@@ -1311,6 +1312,12 @@ final class LocalMultiplayerSession: ObservableObject {
             "block_ambient_partner_texts": isInSession,
             "allow_other_texts": true,
             "in_forced_solo": false,
+            "disable_story": isFreeRoam,
+            "disable_story_missions": isFreeRoam,
+            "disable_story_cutscenes": isFreeRoam,
+            "disable_story_calls_texts": isFreeRoam,
+            "disable_chapter_restrictions": isFreeRoam,
+            "spawn_policy": isFreeRoam ? "end_of_story_last_safehouse" : (mode == .storyHostSave ? "host_save" : "story_start"),
             "role": role.rawValue,
             "phase": phase.rawValue,
             "mode": mode.rawValue,

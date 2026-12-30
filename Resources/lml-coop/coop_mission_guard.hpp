@@ -40,6 +40,13 @@ enum class ZoneProximity : uint8_t {
     InsideMissionZone = 2, // Ghost partner / prevent interfering with mission NPCs
 };
 
+enum class SpawnPolicy : uint8_t {
+    Default                 = 0,
+    StoryStart              = 1,
+    HostSave                = 2,
+    EndOfStoryLastSafehouse = 3, // Last safehouse unlocked at the end of the story
+};
+
 struct MissionGuardState {
     uint8_t phase = 0;
     uint8_t local_is_assigned = 1;
@@ -49,6 +56,10 @@ struct MissionGuardState {
     uint8_t suppress_wanted_sync = 0;
     uint8_t block_new_story_missions = 0;
     uint8_t ghost_partner_in_zone = 0;
+    uint8_t story_disabled = 0;
+    uint8_t disable_story_cutscenes = 0;
+    uint8_t disable_story_calls_texts = 0;
+    uint8_t spawn_policy = 0; // SpawnPolicy
     uint32_t mission_hash = 0;
     uint32_t softlock_skips = 0;
 };
@@ -71,7 +82,30 @@ public:
         zone_z_ = 0.0f;
         zone_radius_ = 45.0f;
         zone_warn_radius_ = 85.0f;
+        story_disabled_ = false;
+        spawn_policy_ = SpawnPolicy::Default;
     }
+
+    // Configures Free Roam sandbox mode: disables every story mechanism (missions,
+    // cutscenes, story calls/texts, chapter locks) and spawns players at the last
+    // safehouse unlocked at the end of the story.
+    void enter_free_roam_sandbox() {
+        phase_ = MissionPhase::FreeRoam;
+        forced_protagonist_ = 255;
+        mission_hash_ = 0;
+        has_zone_ = false;
+        in_cutscene_ = false;
+        story_disabled_ = true;
+        spawn_policy_ = SpawnPolicy::EndOfStoryLastSafehouse;
+    }
+
+    void exit_free_roam_sandbox(SpawnPolicy next_policy = SpawnPolicy::StoryStart) {
+        story_disabled_ = false;
+        spawn_policy_ = next_policy;
+    }
+
+    bool is_story_disabled() const { return story_disabled_; }
+    SpawnPolicy spawn_policy() const { return spawn_policy_; }
 
     // Sets the active solo mission's exclusion bubble so a free-roaming partner
     // receives a warning near the zone and ghosts inside it without breaking NPCs.
@@ -166,11 +200,20 @@ public:
         s.forced_protagonist = forced_protagonist_;
         s.mission_hash = mission_hash_;
         s.softlock_skips = softlock_skips_;
+        s.story_disabled = story_disabled_ ? 1 : 0;
+        s.disable_story_cutscenes = story_disabled_ ? 1 : 0;
+        s.disable_story_calls_texts = story_disabled_ ? 1 : 0;
+        s.spawn_policy = static_cast<uint8_t>(spawn_policy_);
+        if (story_disabled_) {
+            s.block_new_story_missions = 1;
+            s.suppress_wanted_sync = 0; // shared wanted stays live in Free Roam
+        }
         s.allow_scripted_switch = (
+            !story_disabled_ && (
             in_cutscene_ ||
             phase_ == MissionPhase::ForcedSoloCutscene ||
             phase_ == MissionPhase::ForcedSoloMission ||
-            phase_ == MissionPhase::HandoffWait
+            phase_ == MissionPhase::HandoffWait)
         ) ? 1 : 0;
 
         if (forced_protagonist_ <= 1u && forced_protagonist_ != local_protagonist_) {
@@ -205,6 +248,8 @@ private:
     float zone_z_ = 0.0f;
     float zone_radius_ = 45.0f;
     float zone_warn_radius_ = 85.0f;
+    bool story_disabled_ = false;
+    SpawnPolicy spawn_policy_ = SpawnPolicy::Default;
 };
 
 } // namespace lml::coop

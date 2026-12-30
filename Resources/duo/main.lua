@@ -118,16 +118,17 @@ local CHAR_WHEEL_ACTION = 0x972F8D1E -- character wheel (same hash used by ui_ki
 local mp_swap_locked = false
 local mp_was_locked = false
 local mp_in_forced_solo = false
+local mp_disable_story = false
 local mp_prev_partner_active = nil
 
 local function read_mp_lock()
     local ok, raw = pcall(vh.read_file, "mp_lock.json")
-    if not ok or type(raw) ~= "string" or raw == "" then return false, false end
+    if not ok or type(raw) ~= "string" or raw == "" then return false, false, false end
     local ok2, data = pcall(vh.json.decode, raw)
     if ok2 and type(data) == "table" then
-        return data.swap_disabled == true, data.in_forced_solo == true
+        return data.swap_disabled == true, data.in_forced_solo == true, data.disable_story == true
     end
-    return false, false
+    return false, false, false
 end
 
 local function is_real_char_switch()
@@ -145,7 +146,7 @@ end
 
 -- Poll mp_lock.json every 500 ms so disk I/O stays off the per-frame path.
 vh.every(500, function()
-    mp_swap_locked, mp_in_forced_solo = read_mp_lock()
+    mp_swap_locked, mp_in_forced_solo, mp_disable_story = read_mp_lock()
     if mp_swap_locked and not mp_was_locked then
         mp_prev_partner_active = native("PLAYER::_IS_SWITCH_PARTNER_ACTIVE")
         native("PLAYER::_SET_IS_SWITCH_PARTNER_ACTIVE", false)

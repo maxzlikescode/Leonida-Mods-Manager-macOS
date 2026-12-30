@@ -249,6 +249,15 @@ __declspec(dllexport) void LMLCoop_EndForcedSoloMission(void) {
     LeaveCriticalSection(&g_lock);
 }
 
+__declspec(dllexport) void LMLCoop_EnterFreeRoamMode(void) {
+    if (!g_lock_init) return;
+    EnterCriticalSection(&g_lock);
+    g_mission_guard.enter_free_roam_sandbox();
+    g_chapter_rules.set_chapter(StoryChapter::FreeRoam, g_local.protagonist);
+    g_wanted.set_solo_mission_isolation(false);
+    LeaveCriticalSection(&g_lock);
+}
+
 __declspec(dllexport) void LMLCoop_SetMissionZone(float x, float y, float z, float core_radius, float warn_radius) {
     if (!g_lock_init) return;
     EnterCriticalSection(&g_lock);
