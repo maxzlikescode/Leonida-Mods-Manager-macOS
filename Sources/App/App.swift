@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 enum SidebarSection: String, CaseIterable, Identifiable {
     case mods = "Mods"
+    case multiplayer = "Multiplayer"
     case online = "Online"
     case duo = "Jason & Lucia"
     case achievements = "Achievements"
@@ -21,6 +22,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .mods: return "puzzlepiece.extension"
+        case .multiplayer: return "person.2.wave.2"
         case .online: return "person.2"
         case .duo: return "person.2.crop.square.stack"
         case .achievements: return "trophy"
@@ -36,7 +38,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     }
 
     static let grouped: [(title: String, items: [SidebarSection])] = [
-        ("PLAY", [.mods, .online, .duo, .achievements, .scripts, .supported]),
+        ("PLAY", [.mods, .multiplayer, .online, .duo, .achievements, .scripts, .supported]),
         ("TUNE", [.performance, .keybinds, .saves, .logs]),
         ("SYSTEM", [.rpc, .settings]),
     ]
@@ -74,6 +76,7 @@ struct LeonidaModLoaderApp: App {
 
 struct RootView: View {
     @ObservedObject var store: ModStore
+    @StateObject private var multiplayer = LocalMultiplayerSession()
     @ObservedObject var sixmMonitor: SixMUIMonitor
     let rpc: RichPresence
     @ObservedObject private var achievements = AchievementStore.shared
@@ -546,6 +549,8 @@ struct RootView: View {
             switch selection {
             case .mods:
                 ModsPageView(store: store, sixmMonitor: sixmMonitor)
+            case .multiplayer:
+                MultiplayerView(store: store, session: multiplayer)
             case .online:
                 OnlineView(store: store)
             case .duo:

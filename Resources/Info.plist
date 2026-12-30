@@ -11,4 +11,7 @@
 <key>CFBundleVersion</key><string>25</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSLocalNetworkUsageDescription</key><string>Used to discover and join 2-player local Multiplayer rooms on this Mac or Wi-Fi network.</string>
+<key>NSMicrophoneUsageDescription</key><string>Used for peer-to-peer voice chat inside the 2-player Multiplayer lobby and session.</string>
+<key>NSBonjourServices</key><array><string>_lmlmp._tcp</string></array>
 </dict></plist>
