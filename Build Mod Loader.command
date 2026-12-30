@@ -33,6 +33,10 @@ swiftc -target arm64-apple-macosx15.0 -O \
     "$src/Views/ScriptsView.swift" \
     "$src/Views/SavesView.swift" \
     "$src/Core/ScriptPackages.swift" \
+    "$src/Core/UPnPPortMapper.swift" \
+    "$src/Core/MPTransportCrypto.swift" \
+    "$src/Core/LocalMultiplayerSession.swift" \
+    "$src/Views/MultiplayerView.swift" \
     "$src/Views/OnlineView.swift" \
     "$src/Views/JasonLuciaView.swift" \
     "$src/Views/AchievementsView.swift" \
@@ -53,6 +57,8 @@ cp -R Resources/vise-runtime "$bundle/Resources/"
 cp -R Resources/dependencies "$bundle/Resources/"
 cp -R Resources/rpc "$bundle/Resources/"
 cp -R Resources/duo "$bundle/Resources/"
+rm -rf "$bundle/Resources/lml-coop"
+cp -R Resources/lml-coop "$bundle/Resources/"
 cp -R Resources/winmac-nui-patch "$bundle/Resources/"
 rm -rf "$bundle/Resources/winmac-fg-patch"
 cp -R Resources/winmac-fg-patch "$bundle/Resources/"
