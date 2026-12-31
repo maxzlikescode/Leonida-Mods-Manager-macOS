@@ -220,13 +220,29 @@ struct MultiplayerView: View {
                     Spacer()
                     if splitScreen.isActive {
                         Button {
-                            store.launchGameWithMods(.story)
+                            CoopOverlayController.shared.show(
+                                modeLabel: splitScreen.layout.label,
+                                p1: "\(splitScreen.p1Protagonist.displayName) · \(splitScreen.p1Device.isKeyboardMouse ? "KB+M" : "Pad")",
+                                p2: "\(splitScreen.p2Protagonist.displayName) · \(splitScreen.p2Device.isKeyboardMouse ? "KB+M" : "Pad")"
+                            )
+                            store.launchGameWithMods(.story, allowSplitScreen: true)
                         } label: {
                             Label("Launch Game", systemImage: "gamecontroller.fill")
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(Theme.accent)
+                        Button {
+                            CoopOverlayController.shared.show(
+                                modeLabel: splitScreen.layout.label,
+                                p1: "\(splitScreen.p1Protagonist.displayName) · \(splitScreen.p1Device.isKeyboardMouse ? "KB+M" : "Pad")",
+                                p2: "\(splitScreen.p2Protagonist.displayName) · \(splitScreen.p2Device.isKeyboardMouse ? "KB+M" : "Pad")"
+                            )
+                        } label: {
+                            Label("Overlay", systemImage: "macwindow.on.rectangle")
+                        }
+                        .buttonStyle(.bordered)
                         Button(role: .destructive) {
+                            CoopOverlayController.shared.hide()
                             splitScreen.stopSession()
                         } label: {
                             Label("Stop", systemImage: "stop.fill")

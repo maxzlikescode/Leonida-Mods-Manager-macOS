@@ -38,6 +38,7 @@ swiftc -target arm64-apple-macosx15.0 -O \
     "$src/Core/MPTransportCrypto.swift" \
     "$src/Core/LocalMultiplayerSession.swift" \
     "$src/Core/SplitScreenSession.swift" \
+    "$src/Views/CoopOverlayWindow.swift" \
     "$src/Views/MultiplayerView.swift" \
     "$src/Views/OnlineView.swift" \
     "$src/Views/JasonLuciaView.swift" \
@@ -66,6 +67,12 @@ rm -rf "$bundle/Resources/winmac-fg-patch"
 cp -R Resources/winmac-fg-patch "$bundle/Resources/"
 rm -rf "$bundle/Resources/winmac-perf-patch"
 cp -R Resources/winmac-perf-patch "$bundle/Resources/"
+rm -rf "$bundle/Resources/winmac-split-patch"
+cp -R Resources/winmac-split-patch "$bundle/Resources/"
+rm -rf "$bundle/Resources/shvi"
+cp -R Resources/shvi "$bundle/Resources/"
+rm -rf "$bundle/Resources/vise-bridge"
+cp -R Resources/vise-bridge "$bundle/Resources/"
 cp -R Resources/rgvi-phone "$bundle/Resources/"
 rm -rf "$bundle/Resources/vi-radio-mac-sync"
 cp -R Resources/vi-radio-mac-sync "$bundle/Resources/"

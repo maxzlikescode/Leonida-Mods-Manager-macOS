@@ -934,7 +934,7 @@ final class ModStore: ObservableObject {
     }
 
     /// Every launch states what it is for. Anything that does not say is Story Mode.
-    func launchGameWithMods(_ context: LaunchContext = .story) {
+    func launchGameWithMods(_ context: LaunchContext = .story, allowSplitScreen: Bool = false) {
         guard let launcher = launcherURL, let root = launchRoot else {
             statusMessage = "repro-native.sh not found. Choose it in Settings → Tools."
             return
@@ -1272,8 +1272,13 @@ final class ModStore: ObservableObject {
             env["WINMAC_MODS_DIR"] = "Z:" + mods.path.replacingOccurrences(of: "/", with: "\\")
         }
 
-        // Wire Split-Screen Metal compositor + 4PlayersCoop ScriptHook VI host when active.
-        if let mods = modsDir {
+        // Always clear multiplayer / co-op / split-screen env vars so solo Story Mode stays clean.
+        for key in ["VICTORY_SCRIPTHOOK", "VICTORY_SCRIPTHOOK_DIR", "WINMAC_SPLIT_SCREEN", "WINMAC_SPLIT_EYE_FILE"] {
+            env[key] = nil
+        }
+
+        // Only enable Split-Screen Metal compositor + 4PlayersCoop when explicitly launched from Same Screen.
+        if allowSplitScreen, let mods = modsDir {
             let duoDir = mods.appendingPathComponent("scripts/lml_duo", isDirectory: true)
             let splitURL = duoDir.appendingPathComponent("split_screen.json")
             let lockURL = duoDir.appendingPathComponent("mp_lock.json")

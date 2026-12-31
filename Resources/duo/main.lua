@@ -254,6 +254,37 @@ vh.every(500, function()
     end
 end)
 
+-- In Same Screen mode (Shared Screen, Side-by-Side, or Top/Bottom), ensure the other
+-- protagonist is brought to the same spot once if they are far away (> 25 m).
+local split_brought_together = false
+vh.every(1000, function()
+    local active = false
+    local ok, raw = pcall(vh.read_file, "split_screen.json")
+    if ok and type(raw) == "string" and raw ~= "" then
+        local ok2, data = pcall(vh.json.decode, raw)
+        if ok2 and type(data) == "table" then
+            active = data.split_screen == true
+        end
+    end
+    if not active then
+        split_brought_together = false
+        return
+    end
+    local p1 = native("PLAYER::PLAYER_PED_ID")
+    if not valid_handle(p1) then return end
+    local p2 = find_p2_ped(p1)
+    if not valid_handle(p2) then return end
+    local x1, y1, z1 = native("ENTITY::GET_ENTITY_COORDS", p1, true)
+    local x2, y2, z2 = native("ENTITY::GET_ENTITY_COORDS", p2, true)
+    if type(x1) ~= "number" or type(x2) ~= "number" then return end
+    local dx, dy, dz = x1 - x2, y1 - y2, z1 - z2
+    local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if not split_brought_together or dist > 25.0 then
+        native("ENTITY::SET_ENTITY_COORDS", p2, x1 + 1.5, y1, z1, false, false, false, true)
+        split_brought_together = true
+    end
+end)
+
 vh.every(0, function()
     if not split_active then return end
     local eye = read_split_eye()
