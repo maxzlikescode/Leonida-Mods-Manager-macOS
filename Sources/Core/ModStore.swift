@@ -1031,8 +1031,11 @@ final class ModStore: ObservableObject {
         if ud.bool(forKey: "perfHdrXdr") {
             env["WINMAC_ALLOW_HDR"] = "1"
             env["WINMAC_HDR"] = "1"
-            env["WINMAC_HDR_PRESET"] = "xdr"
-            env["WINMAC_HDR_TONE_MAP"] = "1"
+            // Do not force WINMAC_HDR_TONE_MAP=1: when macOS briefly reports 0.00x screen headroom
+            // at launch, BT.2390 tone mapping crushes the image to 0 nits (pure black screen).
+            env["WINMAC_HDR_TONE_MAP"] = "0"
+            env["WINMAC_HDR_MAX_NITS"] = "1000"
+            env["WINMAC_HDR_PAPER_WHITE"] = "203"
             env["WINMAC_HDR_SLIDERS"] = "1000/35/25"
             env["WINMAC_HDR_SHADOWS"] = "1.0"
             env["WINMAC_HDR_HUD"] = "200"

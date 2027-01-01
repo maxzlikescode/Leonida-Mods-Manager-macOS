@@ -823,6 +823,14 @@ def patch_fg_factor(root: Path, here: Path, dry_run: bool, changed: list[str]) -
         return
     text = mb.read_text(encoding="utf-8")
     if '#include "fg-triple.h"' in text:
+        # Guard against an older/reverted anchor writing tex[2] while fg-triple.h
+        # presents tex[3] (which causes a pure black screen with 3x/4x FG).
+        bad_target = "id<MTLTexture> target = set3 >= 0 ? fg3_sets[set3].tex[2] : drawable.texture;"
+        good_target = "id<MTLTexture> target = set3 >= 0 ? fg3_sets[set3].tex[3] : drawable.texture;"
+        if bad_target in text:
+            if not dry_run:
+                atomic_write(mb, text.replace(bad_target, good_target, 1))
+            changed.append("tools/macos/metal-bridge.sh (fg3_sets tex[3] fix)")
         return
 
     repls = [
