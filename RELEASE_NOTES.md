@@ -21,7 +21,8 @@ A **quality-of-life & stability release** bundling everything since `v3.0.1` —
 - **Copy-Only Save Isolation (`ModStore.swift`, `SplitScreenSession.swift`):** Same Screen runs in isolated `SplitScreenSaves/` (`WINMAC_SAVES_FOLDER=0`) without ever touching or deleting your original Story save.
 - **KB+M Leak Fix & Solo Story Isolation:** Story Mode clears co-op/split-screen env vars automatically so single-player stays clean and fast.
 
-### Graphics, Overlays & Fixes
+### Graphics, Hardware RT, Overlays & Fixes
+- **Hardware Ray Tracing Profiles (`ModStore.swift`, `PerformanceView.swift`):** new **Standard**, **Light**, and **Ultra-Light** modes using real WinMac Metal RT acceleration-structure optimizations for **3×/4× FG**: TLAS/BLAS refit (`TOP_REFIT=12/24`, `REFIT=1`, `REBUILD_EVERY=4/8`), BVH compaction (`COPY=1`, `COMPACT=1`), `FAST_TRACE=2`, `SKIP_STATIC_TLAS=1`, `COALESCE_CALLS=1`, `SHADER_CLEAN_PASSES=223`, quarter-res FG flow on `3×`/`4×`, and optional 2nd-tier radiance cache skip (`WINMAC_RAY_EMPTY_PROGRAMS=b58eb3ca6ee46427`) in Ultra-Light.
 - **HDR10 + 3×/4× FG Black-Screen Fix:** disabled broken HDR tone mapping (`WINMAC_HDR_TONE_MAP=0`, `MAX_NITS=1000`, `PAPER_WHITE=203`) and guarded `fg3_sets[set3].tex[3]` in `apply-nui-patch.py`.
 - **Non-D3DMetal Mod Overlay Bridge (`PerformanceView.swift`):** opt-in toggle (`WINMAC_D3D12_OVERLAY=1`) to composite Win32 GDI / D3D12 mod overlays onto native Metal without bundling or requiring Apple GPTK/D3DMetal.
 - **Achievements Fix (`AchievementsView.swift`):** backfills *Break the Bank* at `>= 55%` or `"another life"` save headers, and watches both `Saves/` and `SplitScreenSaves/`.

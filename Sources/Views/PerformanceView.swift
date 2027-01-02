@@ -124,6 +124,7 @@ struct PerformanceView: View {
     @AppStorage("perfFrameGenFactor") private var frameGenFactor = "default"
     @AppStorage("perfFrameGenAuto") private var frameGenAuto = false
     @AppStorage("perfFgFlowDiv") private var fgFlowDiv = "default"
+    @AppStorage("perfLightRayTracing") private var lightRayTracing = "default"
     @AppStorage("perfFgProfile") private var fgProfile = ""
     @State private var pendingFgProfileFactor: String? = nil
     @State private var autoTuneJustApplied = false
@@ -1048,6 +1049,18 @@ struct PerformanceView: View {
                         choices: [
                             ("default", "Fast (4)"),
                             ("2", "Crisp (2)"),
+                        ]
+                    )
+                    Divider().opacity(0.6)
+                    pickerRow(
+                        title: "Hardware Ray Tracing",
+                        subtitle: "Light: TLAS/BLAS refit, BVH compaction, fast-trace, static skip, call coalescing & shader clean passes (no visual loss). Ultra-Light: also skips 2nd-tier radiance cache for max FPS on 3×/4× FG (indoors by day may look darker).",
+                        selection: $lightRayTracing,
+                        choices: [
+                            ("default", "Use WinMac Setting"),
+                            ("hwrt-standard", "Standard"),
+                            ("hwrt-lite", "Light"),
+                            ("hwrt-ultra", "Ultra-Light"),
                         ]
                     )
                 }

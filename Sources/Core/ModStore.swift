@@ -1119,6 +1119,37 @@ final class ModStore: ObservableObject {
                 env["WINMAC_METALFX_FG_FLOW_DIV"] = "2"
             }
         }
+        // Hardware Ray Tracing (optimized for 3x/4x FG): enables real WinMac Metal RT acceleration
+        // structure optimizations (TLAS/BLAS refit, compaction, fast-trace, static skip, call coalescing).
+        let rtMode = ud.string(forKey: "perfLightRayTracing") ?? "default"
+        if rtMode == "hwrt-lite" || rtMode == "hwrt-ultra" {
+            env["WINMAC_METAL_RT"] = "1"
+            env["WINMAC_RAY_QUERIES"] = "1"
+            env["WINMAC_SHADER_CLEAN"] = "1"
+            env["WINMAC_SHADER_CLEAN_PASSES"] = "223"
+            env["WINMAC_METAL_RT_TOP_REFIT"] = (rtMode == "hwrt-ultra") ? "24" : "12"
+            env["WINMAC_METAL_RT_TOP_REFIT_NEW"] = "64"
+            env["WINMAC_METAL_RT_REFIT"] = "1"
+            env["WINMAC_METAL_RT_REBUILD_EVERY"] = (rtMode == "hwrt-ultra") ? "8" : "4"
+            env["WINMAC_METAL_RT_FAST_TRACE"] = "2"
+            env["WINMAC_METAL_RT_COPY"] = "1"
+            env["WINMAC_METAL_RT_COMPACT"] = "1"
+            env["WINMAC_METAL_RT_SKIP_STATIC_TLAS"] = "1"
+            env["WINMAC_METAL_RT_COALESCE_CALLS"] = "1"
+            if rtMode == "hwrt-ultra" {
+                // Skips 2nd-tier world radiance cache (~+0.9 base / +2.7 fps on 3x FG).
+                env["WINMAC_RAY_EMPTY_PROGRAMS"] = "b58eb3ca6ee46427"
+            }
+            // Keep optical flow on fast quarter-res when paired with 3x/4x FG unless user chose Crisp.
+            if (fgFactor == "3" || fgFactor == "4"), ud.string(forKey: "perfFgFlowDiv") != "2" {
+                env["WINMAC_METALFX_FG_FLOW_DIV"] = "4"
+            }
+        } else if rtMode == "hwrt-standard" {
+            env["WINMAC_METAL_RT"] = "1"
+            env["WINMAC_RAY_QUERIES"] = "1"
+            env["WINMAC_SHADER_CLEAN"] = "1"
+            env["WINMAC_METAL_RT_TOP_REFIT"] = "12"
+        }
         // Inherit WinMac.app's preset by default; only override WINMAC_SET=16gb when explicitly enabled in Leonida.
         if ud.object(forKey: "perf16gbPreset") != nil {
             if ud.bool(forKey: "perf16gbPreset") {
