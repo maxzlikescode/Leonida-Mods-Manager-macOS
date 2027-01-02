@@ -111,6 +111,7 @@ struct PerformanceView: View {
     @AppStorage("perfOptIn_fault_priority") private var patchFaultPriority = false
     @AppStorage("perfOptIn_clamp_barrier") private var patchClampBarrier = false
     @AppStorage("perfOptIn_reuse_mfx_prewarm") private var patchReuseMfxPrewarm = false
+    @AppStorage("perfOptIn_d3d12_overlay") private var patchD3d12Overlay = false
 
     // Tab 2 — Graphics & Performance Settings
     @AppStorage("perfOutputSize") private var outputSize = "default"
@@ -509,6 +510,15 @@ struct PerformanceView: View {
                     summary: "Prepares the Metal 4 temporal scaler in the background during startup menus so entering gameplay skips scaler creation stalls.",
                     compatibility: "macOS 26+ · MetalFX Temporal (not FSR 4)",
                     impact: .expected("Saves 0.5–1 s stall")
+                ),
+                PatchDescriptor(
+                    id: "d3d12_overlay",
+                    defaultsKey: "perfOptIn_d3d12_overlay",
+                    envKey: "WINMAC_D3D12_OVERLAY",
+                    title: "Non-D3DMetal Mod Overlay Bridge",
+                    summary: "Provides an offscreen Wine D3D12/vkd3d swapchain for D3D12 overlay mods (ImGui, Vinco, 4PlayersCoop, ReShade) and composites them straight into Metal inside fullscreen — no GPTK needed.",
+                    compatibility: "CrossArch & Rosetta · Opt-in",
+                    impact: .expected("Enables D3D12 mod UIs")
                 ),
             ]
         ),

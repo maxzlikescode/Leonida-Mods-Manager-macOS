@@ -1067,6 +1067,7 @@ final class ModStore: ObservableObject {
         applyOptIn("perfOptIn_fault_priority", "WINMAC_FAULT_PRIORITY")
         applyOptIn("perfOptIn_clamp_barrier", "WINMAC_MTL4_CLAMP_BARRIER")
         applyOptIn("perfOptIn_reuse_mfx_prewarm", "WINMAC_REUSE_MFX_PREWARM")
+        applyOptIn("perfOptIn_d3d12_overlay", "WINMAC_D3D12_OVERLAY")
 
         // Performance tab — Tab 2: Graphics & Performance Settings.
         func applyChoice(_ defaultsKey: String, _ envKey: String) {
@@ -1276,20 +1277,29 @@ final class ModStore: ObservableObject {
         }
 
         // Always clear multiplayer / co-op / split-screen env vars so solo Story Mode stays clean.
-        for key in ["VICTORY_SCRIPTHOOK", "VICTORY_SCRIPTHOOK_DIR", "WINMAC_SPLIT_SCREEN", "WINMAC_SPLIT_EYE_FILE"] {
+        for key in [
+            "VICTORY_SCRIPTHOOK", "VICTORY_SCRIPTHOOK_DIR",
+            "WINMAC_SPLIT_SCREEN", "WINMAC_SPLIT_EYE_FILE",
+            "WINMAC_COOP_OVERLAY_FILE", "WINMAC_COOP_OVERLAY_CMD",
+            "WINMAC_DATA_DIR", "WINMAC_SAVES_FOLDER", "WINMAC_CONTROLS_FILE",
+        ] {
             env[key] = nil
         }
 
-        // Only enable Split-Screen Metal compositor + 4PlayersCoop when explicitly launched from Same Screen.
-        if allowSplitScreen, let mods = modsDir {
-            let duoDir = mods.appendingPathComponent("scripts/lml_duo", isDirectory: true)
-            let splitURL = duoDir.appendingPathComponent("split_screen.json")
-            let lockURL = duoDir.appendingPathComponent("mp_lock.json")
-            let srcURL = FileManager.default.fileExists(atPath: splitURL.path) ? splitURL : lockURL
-            if let data = try? Data(contentsOf: srcURL),
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               (json["split_screen"] as? Bool) == true {
-                let layout = (json["split_layout"] as? String) ?? "shared_screen"
+        // Only enable 4PlayersCoop (and Split-Screen Metal compositor when selected) when explicitly launched from Same Screen.
+        if allowSplitScreen {
+            var layout = "shared_screen"
+            var sessionMode = "story_start"
+            if let mods = modsDir {
+                let duoDir = mods.appendingPathComponent("scripts/lml_duo", isDirectory: true)
+                let splitURL = duoDir.appendingPathComponent("split_screen.json")
+                let lockURL = duoDir.appendingPathComponent("mp_lock.json")
+                let srcURL = FileManager.default.fileExists(atPath: splitURL.path) ? splitURL : lockURL
+                if let data = try? Data(contentsOf: srcURL),
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    layout = (json["split_layout"] as? String) ?? "shared_screen"
+                    sessionMode = (json["session_mode"] as? String) ?? "story_start"
+                }
                 if layout == "side_by_side" || layout == "top_bottom" {
                     env["WINMAC_SPLIT_SCREEN"] = layout
                     let eyeFile = duoDir.appendingPathComponent("split_eye.bin")
@@ -1300,18 +1310,34 @@ final class ModStore: ObservableObject {
                     env["WINMAC_SPLIT_SCREEN"] = nil
                     env["WINMAC_SPLIT_EYE_FILE"] = nil
                 }
-                env["VICTORY_SCRIPTHOOK"] = "1"
-                let runtimeRoot = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                    .appendingPathComponent("Leonida Mod Loader/coop-runtime", isDirectory: true)
-                let dstShvi = runtimeRoot.appendingPathComponent("shvi", isDirectory: true)
-                if !FileManager.default.fileExists(atPath: dstShvi.appendingPathComponent("shvi_core.dll").path),
-                   let srcShvi = Bundle.main.resourceURL?.appendingPathComponent("shvi", isDirectory: true),
-                   FileManager.default.fileExists(atPath: srcShvi.path) {
-                    try? FileManager.default.createDirectory(at: runtimeRoot, withIntermediateDirectories: true)
-                    try? FileManager.default.copyItem(at: srcShvi, to: dstShvi)
-                }
-                env["VICTORY_SCRIPTHOOK_DIR"] = "Z:" + runtimeRoot.path.replacingOccurrences(of: "/", with: "\\")
             }
+            // True engine-level save isolation via WINMAC_DATA_DIR (never modifies or deletes original Story saves).
+            let isolatedRoot = SplitScreenSession.prepareIsolatedDataDir(modeRaw: sessionMode)
+            env["WINMAC_SAVES_FOLDER"] = "0"
+            env["WINMAC_DATA_DIR"] = "Z:" + isolatedRoot.path.replacingOccurrences(of: "/", with: "\\")
+            let isolatedControls = isolatedRoot.appendingPathComponent("controls.ini")
+            if FileManager.default.fileExists(atPath: isolatedControls.path) {
+                env["WINMAC_CONTROLS_FILE"] = "Z:" + isolatedControls.path.replacingOccurrences(of: "/", with: "\\")
+            }
+            env["VICTORY_SCRIPTHOOK"] = "1"
+            let runtimeRoot = CoopOverlayController.runtimeRoot
+            let dstShvi = runtimeRoot.appendingPathComponent("shvi", isDirectory: true)
+            if !FileManager.default.fileExists(atPath: dstShvi.appendingPathComponent("shvi_core.dll").path),
+               let srcShvi = Bundle.main.resourceURL?.appendingPathComponent("shvi", isDirectory: true),
+               FileManager.default.fileExists(atPath: srcShvi.path) {
+                try? FileManager.default.createDirectory(at: runtimeRoot, withIntermediateDirectories: true)
+                try? FileManager.default.copyItem(at: srcShvi, to: dstShvi)
+            }
+            // Official 4PlayersCoop marker: disables the Windows D3D12 overlay (which cannot attach on Metal)
+            // and flips story_probe.asi's g_menuAvailable=false so direct Ctrl+1/2/3/6/0/7/8/9/Q/E/R hotkeys work.
+            let overlayOff = dstShvi.appendingPathComponent("overlay.off")
+            if !FileManager.default.fileExists(atPath: overlayOff.path) {
+                try? FileManager.default.createDirectory(at: dstShvi, withIntermediateDirectories: true)
+                FileManager.default.createFile(atPath: overlayOff.path, contents: Data())
+            }
+            env["VICTORY_SCRIPTHOOK_DIR"] = "Z:" + runtimeRoot.path.replacingOccurrences(of: "/", with: "\\")
+            env["WINMAC_COOP_OVERLAY_FILE"] = CoopOverlayController.overlayFileURL.path
+            env["WINMAC_COOP_OVERLAY_CMD"] = CoopOverlayController.cmdFileURL.path
         }
 
         // Only enable verbose Wine DLL load tracing when diagnostics are opted in.

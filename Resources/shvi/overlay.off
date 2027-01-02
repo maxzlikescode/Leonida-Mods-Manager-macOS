@@ -1,0 +1,1 @@
+# Disables 4PlayersCoop's Windows D3D12 overlay so native Metal UI + direct Ctrl hotkeys work on macOS.

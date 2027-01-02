@@ -1,4 +1,6 @@
+import AppKit
 import Combine
+import Darwin
 import Foundation
 import GameController
 import SwiftUI
@@ -74,6 +76,9 @@ final class SplitScreenSession: ObservableObject {
     @Published var saveStatus: String = ""
 
     private var cancellables: Set<AnyCancellable> = []
+    private var padbridgeProcess: Process?
+    private var padbridgeTimer: Timer?
+    private var padbridgeLastMessage: String = ""
     private weak var modsStore: ModStore?
 
     // UserDefaults keys shared with ModStore singleplayer launch prompt.
@@ -121,6 +126,7 @@ final class SplitScreenSession: ObservableObject {
     }
 
     init() {
+        GCController.shouldMonitorBackgroundEvents = true
         refreshControllers()
         // Auto-assign first connected controller to Player 2 when available.
         if let firstCtrl = connectedControllers.first {
@@ -134,6 +140,74 @@ final class SplitScreenSession: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshControllers() }
             .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.stopPadbridge() }
+            .store(in: &cancellables)
+        padbridgeTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.ensurePadbridgeIfNeeded()
+            }
+        }
+    }
+
+    private func ensurePadbridgeIfNeeded() {
+        let responding = Self.isPadbridgeResponding()
+        let powerAPresent = responding || Self.isPowerAUSBPresent()
+        if powerAPresent && !responding {
+            startPadbridgeIfAvailable()
+        } else if !powerAPresent && padbridgeProcess != nil {
+            stopPadbridge()
+            refreshControllers()
+        } else if responding && !connectedControllers.contains(where: { $0.label.contains("Padbridge") }) {
+            refreshControllers()
+        }
+    }
+
+    private func startPadbridgeIfAvailable() {
+        guard padbridgeProcess == nil else { return }
+        guard let bin = Bundle.main.resourceURL?.appendingPathComponent("padbridge/padbridge"),
+              FileManager.default.isExecutableFile(atPath: bin.path) else {
+            return
+        }
+        let p = Process()
+        let pipe = Pipe()
+        p.executableURL = bin
+        p.standardOutput = pipe
+        p.standardError = pipe
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+            let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            Task { @MainActor in
+                self?.padbridgeLastMessage = clean
+                if clean.contains("Bridge running") || clean.contains("Game connected") {
+                    self?.refreshControllers()
+                } else if clean.contains("busy") {
+                    self?.statusMessage = "PowerA controller is busy — close Padbridge.app or xboxmap so Leonida can take over."
+                }
+            }
+        }
+        p.terminationHandler = { [weak self] _ in
+            Task { @MainActor in
+                self?.padbridgeProcess = nil
+            }
+        }
+        do {
+            try p.run()
+            padbridgeProcess = p
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                self?.refreshControllers()
+            }
+        } catch {
+            padbridgeProcess = nil
+        }
+    }
+
+    private func stopPadbridge() {
+        guard let p = padbridgeProcess else { return }
+        p.terminate()
+        padbridgeProcess = nil
     }
 
     func attachStore(_ store: ModStore) {
@@ -141,14 +215,67 @@ final class SplitScreenSession: ObservableObject {
     }
 
     func refreshControllers() {
-        let ctrls = GCController.controllers().enumerated().map { idx, ctrl in
+        var ctrls: [SplitInputDevice] = GCController.controllers().enumerated().map { idx, ctrl in
             let name = ctrl.vendorName?.trimmingCharacters(in: .whitespacesAndNewlines)
             return SplitInputDevice.controller(index: idx, name: (name?.isEmpty == false ? name! : "Gamepad"))
+        }
+        // Detect & auto-start bundled low-latency Padbridge for wired PowerA Xbox controllers.
+        if Self.isPadbridgeResponding() {
+            ctrls.append(.controller(index: ctrls.count, name: "PowerA Xbox (Padbridge)"))
+        } else if Self.isPowerAUSBPresent() {
+            startPadbridgeIfAvailable()
         }
         connectedControllers = ctrls
         // Keep P2 on a valid controller if one just connected and P2 had KB+M clash.
         if !isActive, p1Device.isKeyboardMouse, p2Device.isKeyboardMouse, let first = ctrls.first {
             p2Device = first
+        }
+    }
+
+    private static func isPadbridgeResponding() -> Bool {
+        let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+
+        var tv = timeval(tv_sec: 0, tv_usec: 40_000)
+        _ = withUnsafePointer(to: &tv) {
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, $0, socklen_t(MemoryLayout<timeval>.size))
+        }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = UInt16(47800).bigEndian
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+
+        // 1-byte read-only ping (0 = no buzz) so padbridge replies without overwriting the game's UDP address.
+        let ping: [UInt8] = [0]
+        let sent = withUnsafePointer(to: &addr) { addrPtr in
+            addrPtr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                ping.withUnsafeBytes { buf in
+                    sendto(fd, buf.baseAddress, buf.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+        }
+        guard sent == 1 else { return false }
+        var reply = [UInt8](repeating: 0, count: 64)
+        let n = recv(fd, &reply, reply.count, 0)
+        return n >= 12
+    }
+
+    private static func isPowerAUSBPresent() -> Bool {
+        let p = Process()
+        let pipe = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/usr/sbin/ioreg")
+        p.arguments = ["-p", "IOUSB", "-l", "-w", "0"]
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        do {
+            try p.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            let text = String(data: data, encoding: .utf8) ?? ""
+            return text.contains("\"idVendor\" = 8406") || text.localizedCaseInsensitiveContains("PowerA")
+        } catch {
+            return false
         }
     }
 
@@ -227,33 +354,62 @@ final class SplitScreenSession: ObservableObject {
     }
 
     func prepareSplitScreenSave(for targetMode: MultiplayerMode, markPendingPrompt: Bool) {
-        let fm = FileManager.default
-        let dst = Self.splitScreenSavesRoot.appendingPathComponent(targetMode.rawValue, isDirectory: true)
-        do {
-            if markPendingPrompt {
-                backupSingleplayerSaveIfNeeded()
-                let defaults = UserDefaults.standard
-                defaults.set(true, forKey: Self.pendingPromptKey)
-                defaults.set(targetMode.rawValue, forKey: Self.lastModeKey)
-            }
-            try fm.createDirectory(at: dst, withIntermediateDirectories: true)
-            if targetMode == .storyHostSave {
-                if let latest = Self.latestStorySaveFolder() {
-                    let snap = dst.appendingPathComponent("current_save_snapshot", isDirectory: true)
-                    if fm.fileExists(atPath: snap.path) { try fm.removeItem(at: snap) }
-                    try fm.copyItem(at: latest, to: snap)
-                    saveStatus = "Copied current Story save into SplitScreenSaves/\(targetMode.rawValue) (original backed up)."
-                } else {
-                    saveStatus = "Split-screen folder ready (no current Story save found yet)."
-                }
-            } else if targetMode == .freeRoam {
-                saveStatus = "Free Roam isolated in SplitScreenSaves/free_roam (story disabled, spawns at last safehouse)."
-            } else {
-                saveStatus = "Fresh Story save isolated in SplitScreenSaves/story_start (original backed up)."
-            }
-        } catch {
-            saveStatus = "Could not prepare split-screen save folder: \(error.localizedDescription)"
+        if markPendingPrompt {
+            backupSingleplayerSaveIfNeeded()
+            let defaults = UserDefaults.standard
+            defaults.set(true, forKey: Self.pendingPromptKey)
+            defaults.set(targetMode.rawValue, forKey: Self.lastModeKey)
         }
+        let isolated = Self.prepareIsolatedDataDir(modeRaw: targetMode.rawValue)
+        if targetMode == .storyHostSave {
+            saveStatus = "Copied current Story save into \(isolated.lastPathComponent) (original untouched)."
+        } else if targetMode == .freeRoam {
+            saveStatus = "Free Roam uses separate save folder SplitScreenSaves/free_roam (original untouched)."
+        } else {
+            saveStatus = "Fresh Story uses separate save folder SplitScreenSaves/story_start (original untouched)."
+        }
+    }
+
+    /// Creates and populates an isolated `WINMAC_DATA_DIR` root for Same Screen (Shared or Split-Screen).
+    /// Strictly copy-only: never modifies, moves, or deletes anything inside the original `WinMac/Saves` folder.
+    @discardableResult
+    static func prepareIsolatedDataDir(modeRaw: String) -> URL {
+        let fm = FileManager.default
+        let safeMode = modeRaw.isEmpty ? MultiplayerMode.storyStart.rawValue : modeRaw
+        let isolatedRoot = splitScreenSavesRoot.appendingPathComponent(safeMode, isDirectory: true)
+        let originalRoot = SavesView.savesRoot
+        let titleId = "7952987A"
+        let origTitle = originalRoot.appendingPathComponent(titleId, isDirectory: true)
+        let isoTitle = isolatedRoot.appendingPathComponent(titleId, isDirectory: true)
+
+        try? fm.createDirectory(at: isoTitle, withIntermediateDirectories: true)
+
+        // Copy controls.ini and settings.ini once so Same Screen keeps your graphics & controls.
+        let origControls = originalRoot.appendingPathComponent("controls.ini")
+        let isoControls = isolatedRoot.appendingPathComponent("controls.ini")
+        if fm.fileExists(atPath: origControls.path) && !fm.fileExists(atPath: isoControls.path) {
+            try? fm.copyItem(at: origControls, to: isoControls)
+        }
+
+        let origSettings = origTitle.appendingPathComponent("settings.ini")
+        let isoSettings = isoTitle.appendingPathComponent("settings.ini")
+        if fm.fileExists(atPath: origSettings.path) && !fm.fileExists(atPath: isoSettings.path) {
+            try? fm.copyItem(at: origSettings, to: isoSettings)
+        }
+
+        // For "Story (Current Save)", copy the original saves folder once (never overwrite existing co-op progress).
+        if safeMode == MultiplayerMode.storyHostSave.rawValue {
+            let origSaves = origTitle.appendingPathComponent("saves", isDirectory: true)
+            let isoSaves = isoTitle.appendingPathComponent("saves", isDirectory: true)
+            if fm.fileExists(atPath: origSaves.path) && !fm.fileExists(atPath: isoSaves.path) {
+                try? fm.copyItem(at: origSaves, to: isoSaves)
+            }
+        } else {
+            let isoSaves = isoTitle.appendingPathComponent("saves", isDirectory: true)
+            try? fm.createDirectory(at: isoSaves, withIntermediateDirectories: true)
+        }
+
+        return isolatedRoot
     }
 
     static func hasPendingSingleplayerPrompt() -> Bool {

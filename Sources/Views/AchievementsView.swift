@@ -331,7 +331,10 @@ final class AchievementStore: ObservableObject {
                 unlockIfNeeded("trust")      // Breakfast Run (Chapter 2)
                 unlockIfNeeded("chapter_2")  // Complete Chapter 2
             }
-            if pct >= 55 { unlockIfNeeded("vice_city_baby") }
+            if pct >= 55 {
+                unlockIfNeeded("vice_city_baby") // Complete Chapter 3
+                unlockIfNeeded("break_the_bank") // Complete The Cartel Heist
+            }
             if pct >= 70 { unlockIfNeeded("top_of_the_world") }
             if pct >= 100 { unlockIfNeeded("a_long_road") }
         } else if inOrPastChapter3 {
@@ -339,6 +342,11 @@ final class AchievementStore: ObservableObject {
             unlockIfNeeded("paradise_lost")
             unlockIfNeeded("trust")
             unlockIfNeeded("chapter_2")
+        }
+
+        // Mission-specific follow-ups (covers autosaves that already moved past the mission).
+        if seenMissions.contains(where: { $0.contains("another life") }) {
+            unlockIfNeeded("break_the_bank")
         }
 
         if !newlyUnlockedIDs.isEmpty {
@@ -367,18 +375,26 @@ final class AchievementStore: ObservableObject {
     }
 
     private func checkForNewAutosave() {
-        let root = SavesView.savesRoot
+        let splitRoot = SavesView.savesRoot.deletingLastPathComponent().appendingPathComponent("SplitScreenSaves", isDirectory: true)
+        let roots = [SavesView.savesRoot, splitRoot]
         var newest = Date.distantPast
-        let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey])
-        while let file = walker?.nextObject() as? URL {
-            guard file.lastPathComponent == "0", file.path.contains("/SARC"),
-                  let date = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else { continue }
-            if date > newest { newest = date }
+        var newestRoot: URL?
+        for root in roots {
+            let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey])
+            while let file = walker?.nextObject() as? URL {
+                guard file.lastPathComponent == "0", file.path.contains("/SARC"),
+                      let date = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else { continue }
+                if date > newest {
+                    newest = date
+                    newestRoot = root
+                }
+            }
         }
+        guard let targetRoot = newestRoot else { return }
         if let prev = lastSaveMtime, newest > prev {
-            _ = syncFromSaves(root, playSound: true)
+            _ = syncFromSaves(targetRoot, playSound: true)
         } else if lastSaveMtime == nil, newest > Date.distantPast {
-            _ = syncFromSaves(root, playSound: false)
+            _ = syncFromSaves(targetRoot, playSound: false)
         }
     }
 
