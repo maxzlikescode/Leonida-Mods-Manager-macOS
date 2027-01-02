@@ -38,6 +38,7 @@ swiftc -target arm64-apple-macosx15.0 -O \
     "$src/Core/MPTransportCrypto.swift" \
     "$src/Core/LocalMultiplayerSession.swift" \
     "$src/Core/SplitScreenSession.swift" \
+    "$src/Core/ControllerUINavigator.swift" \
     "$src/Views/CoopOverlayWindow.swift" \
     "$src/Views/MultiplayerView.swift" \
     "$src/Views/OnlineView.swift" \

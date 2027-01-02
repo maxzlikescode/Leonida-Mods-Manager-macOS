@@ -89,6 +89,7 @@ struct RootView: View {
     @State private var windowDrop = false
     @AppStorage("appearance") private var appearance: String = "dark"
     @State private var showSetupWizard: Bool = !UserDefaults.standard.bool(forKey: "hasCompletedSetup")
+    @State private var showMultiplayerDisabledAlert: Bool = false
 
     private var activeTheme: AppTheme { themeManager.current }
 
@@ -108,8 +109,18 @@ struct RootView: View {
             }
             .animation(.spring(response: 0.28, dampingFraction: 0.85), value: winmacUpdater.showProgressOverlay)
             .task {
+                splitScreen.attachStore(store)
+                ControllerUINavigator.shared.start()
                 store.checkAndAutoRepatchWinMac()
                 await winmacUpdater.check(store: store, manual: false)
+            }
+            .alert(
+                "Multiplayer Temporarily Disabled",
+                isPresented: $showMultiplayerDisabledAlert
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Multiplayer is currently broken and does not work as expected. It is disabled until a future update.")
             }
             .alert(
                 "WinMac Update Available",
@@ -380,8 +391,13 @@ struct RootView: View {
                                 .padding(.bottom, 1)
 
                             ForEach(group.items) { item in
-                                let active = selection == item
+                                let isDisabledTab = item == .multiplayer
+                                let active = selection == item && !isDisabledTab
                                 Button {
+                                    if isDisabledTab {
+                                        showMultiplayerDisabledAlert = true
+                                        return
+                                    }
                                     withAnimation(noAnimations ? nil : Theme.navSpring) {
                                         selection = item
                                     }
@@ -394,7 +410,14 @@ struct RootView: View {
                                             .font(.system(size: 13, weight: active ? .semibold : .medium))
                                             .lineLimit(1)
                                         Spacer(minLength: 0)
-                                        if item == .mods && !store.installedMods.isEmpty {
+                                        if isDisabledTab {
+                                            Text("Off")
+                                                .font(.system(size: 9, weight: .bold))
+                                                .padding(.horizontal, 5.5)
+                                                .padding(.vertical, 1.5)
+                                                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                                                .foregroundStyle(.tertiary)
+                                        } else if item == .mods && !store.installedMods.isEmpty {
                                             Text("\(store.installedMods.count)")
                                                 .font(.system(size: 10, weight: .bold).monospacedDigit())
                                                 .padding(.horizontal, 6)
@@ -444,12 +467,14 @@ struct RootView: View {
                                                 .matchedGeometryEffect(id: "rail-pill", in: navHighlight)
                                         }
                                     }
-                                    .foregroundStyle(active ? activeTheme.foregroundOnAccent : Color.primary.opacity(0.84))
+                                    .foregroundStyle(isDisabledTab ? Color.secondary.opacity(0.45) : (active ? activeTheme.foregroundOnAccent : Color.primary.opacity(0.84)))
                                     .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
                                 .keyboardShortcut(shortcut(for: item))
-                                .help(Text("\(item.rawValue) (⌘\(String(shortcut(for: item).key.character)))"))
+                                .help(isDisabledTab
+                                      ? Text("Multiplayer is currently broken and disabled until a future update.")
+                                      : Text("\(item.rawValue) (⌘\(String(shortcut(for: item).key.character)))"))
                             }
                         }
                     }

@@ -1,9 +1,32 @@
 import AppKit
 import SwiftUI
 
+enum SupportedModCategory: String, CaseIterable, Identifiable {
+    case all = "All"
+    case modMenus = "Mod Menus"
+    case homeCars = "Homes & Cars"
+    case qol = "QOL"
+    case graphics = "Graphics"
+    case dependencies = "Dependencies"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .all: return "square.grid.2x2"
+        case .modMenus: return "slider.horizontal.3"
+        case .homeCars: return "house.and.flag"
+        case .qol: return "sparkles"
+        case .graphics: return "paintbrush"
+        case .dependencies: return "shippingbox"
+        }
+    }
+}
+
 struct SupportedModEntry: Identifiable {
     let id: String
     let name: String
+    let category: SupportedModCategory
     let files: [String]
     let badge: String
     let badgeColor: Color
@@ -26,7 +49,18 @@ struct SupportedModsView: View {
     @State private var rpcRunning: Bool = false
     @AppStorage("supportedExpandedID") private var expandedID = "kerosene"
     @AppStorage("supportedInstalledOnly") private var installedOnly = false
+    @AppStorage("supportedCategory") private var selectedCategoryRaw = SupportedModCategory.all.rawValue
     @State private var query = ""
+
+    private var selectedCategory: SupportedModCategory {
+        get { SupportedModCategory(rawValue: selectedCategoryRaw) ?? .all }
+        nonmutating set { selectedCategoryRaw = newValue.rawValue }
+    }
+
+    private func count(for category: SupportedModCategory) -> Int {
+        let base = category == .all ? Self.catalog : Self.catalog.filter { $0.category == category }
+        return installedOnly ? base.filter { installState(for: $0).label != "Not Installed" }.count : base.count
+    }
 
     private var selectedEntry: SupportedModEntry? {
         visibleMods.first { $0.id == expandedID } ?? visibleMods.first
@@ -34,9 +68,11 @@ struct SupportedModsView: View {
 
     private var visibleMods: [SupportedModEntry] {
         Self.catalog.filter { entry in
-            let matches = query.isEmpty || ([entry.name, entry.summary] + entry.files)
+            let matchesCat = selectedCategory == .all || entry.category == selectedCategory
+            let matchesQuery = query.isEmpty || ([entry.name, entry.summary, entry.badge, entry.category.rawValue] + entry.files)
                 .contains { $0.localizedCaseInsensitiveContains(query) }
-            return matches && (!installedOnly || installState(for: entry).label != "Not Installed")
+            let matchesInstalled = !installedOnly || installState(for: entry).label != "Not Installed"
+            return matchesCat && matchesQuery && matchesInstalled
         }
     }
 
@@ -46,33 +82,314 @@ struct SupportedModsView: View {
         .appendingPathComponent("Library/LaunchAgents/com.winmac.gta6-discord-rpc.plist")
 
     static let catalog: [SupportedModEntry] = [
+        // MARK: Mod Menus
         SupportedModEntry(
             id: "kerosene",
             name: "Kerosene Trainer",
+            category: .modMenus,
             files: ["kerosene.asi"],
             badge: "ViceHook Host",
             badgeColor: .green,
             mode: "Single-Player Trainer",
             hotkeys: "In-Game Menu (via ViceHook overlay)",
             summary: "Full trainer with weapon spawning, wardrobe, themes, restricted area toggles, and persistent options running through ViceHook’s VISE ABI host.",
-            notes: "Pairs with ViceHook.dll and SDL3.dll for controller input.",
+            notes: "Pairs with ViceHook.dll and SDL3.dll for controller input. Lightest standalone trainer setup.",
             githubRepo: "ACDevkit/Kerosene",
             githubURL: "https://github.com/ACDevkit/Kerosene",
             assetKeywords: ["victory", "zip", "asi"]
         ),
         SupportedModEntry(
+            id: "vicelua",
+            name: "ViceLua",
+            category: .modMenus,
+            files: ["vicelua.asi"],
+            badge: "Lua Scripting",
+            badgeColor: .blue,
+            mode: "Single-Player / Scripts",
+            hotkeys: "In-Game Menu",
+            summary: "Lua scripting runtime and menu host for quick-action scripts, position probes, native invocation, and trainer options.",
+            notes: "Disable if running heavy co-op stacks on 16 GB Macs to keep RAM usage low.",
+            githubRepo: nil,
+            githubURL: nil,
+            assetKeywords: ["vicelua", "zip", "asi"]
+        ),
+        SupportedModEntry(
+            id: "vise-menu",
+            name: "VISE Menu",
+            category: .modMenus,
+            files: ["vise-menu.asi"],
+            badge: "VISE Plugin",
+            badgeColor: .purple,
+            mode: "In-Game Mod Menu",
+            hotkeys: "In-Game Menu",
+            summary: "Official VISE menu overlay plugin for managing VISE-hosted plugins and Luau scripts.",
+            notes: "Requires vise_core.dll and vise_game_image_bridge.dll under CrossArch.",
+            githubRepo: nil,
+            githubURL: nil,
+            assetKeywords: ["vise-menu", "zip", "asi"]
+        ),
+        SupportedModEntry(
+            id: "4playerscoop",
+            name: "4PlayersCoop (Same Screen)",
+            category: .modMenus,
+            files: ["story_probe.asi"],
+            badge: "Built-In · Metal UI",
+            badgeColor: .green,
+            mode: "Local Co-op",
+            hotkeys: "F9 (Native Metal Overlay) · Ctrl+1..9/0/Q/E/R",
+            summary: "Local same-screen co-op supporting Jason + Lucia with independent controller routing and Leonida’s native Metal overlay.",
+            notes: "Bundled and isolated automatically when launching from the Same Screen tab so solo Story Mode stays clean.",
+            githubRepo: nil,
+            githubURL: nil,
+            assetKeywords: []
+        ),
+
+        // MARK: Homes & Cars
+        SupportedModEntry(
+            id: "homestead",
+            name: "Homestead",
+            category: .homeCars,
+            files: ["homestead.dll"],
+            badge: "Properties & Interiors",
+            badgeColor: .teal,
+            mode: "Single-Player",
+            hotkeys: "In-Game Property Menu",
+            summary: "Buy, customize, furnish, and park vehicles at homes and lots with persistent listings, doors, designs, coats, and presets.",
+            notes: "Uses furnishings.tsv, lots.tsv, doors.tsv, parking.tsv, and listings.tsv inside mods/. Enable Non-D3DMetal Mod Overlay Bridge in Performance if its D3D12 menu is blank.",
+            githubRepo: nil,
+            githubURL: nil,
+            assetKeywords: ["homestead", "zip", "dll"]
+        ),
+        SupportedModEntry(
+            id: "better-speedometer",
+            name: "Better Speedometer",
+            category: .homeCars,
+            files: ["betterspeedometer.asi"],
+            badge: "Vehicles HUD",
+            badgeColor: .mint,
+            mode: "Single-Player",
+            hotkeys: "Automatic while driving",
+            summary: "Clean upgraded on-screen vehicle speedometer and driving telemetry overlay.",
+            notes: "Use either Better Speedometer or standard Speedometer (not both at once).",
+            githubRepo: nil,
+            githubURL: nil,
+            assetKeywords: ["betterspeedometer", "speedometer", "zip", "asi"]
+        ),
+        SupportedModEntry(
+            id: "speedometer",
+            name: "Speedometer",
+            category: .homeCars,
+            files: ["speedometer.asi"],
+            badge: "Vehicles HUD",
+            badgeColor: .mint,
+            mode: "Single-Player",
+            hotkeys: "Automatic while driving",
+            summary: "Lightweight configurable vehicle speedometer driven by Speedometer.ini.",
+            notes: "Great low-overhead HUD option for driving.",
+            githubRepo: nil,
+            githubURL: nil,
+            assetKeywords: ["speedometer", "zip", "asi"]
+        ),
+        SupportedModEntry(
+            id: "car-labels",
+            name: "Car Labels",
+            category: .homeCars,
+            files: ["carlabels.asi"],
+            badge: "VISE Plugin · Cars",
+            badgeColor: .cyan,
+            mode: "Single-Player",
+            hotkeys: "Automatic near vehicles",
+            summary: "Displays clean model names and labels above nearby vehicles.",
+            notes: "Install inside mods/plugins/. Requires vise_core.dll + vise_game_image_bridge.dll.",
+            githubRepo: nil,
+            githubURL: nil,
+            assetKeywords: ["carlabels", "zip", "asi"]
+        ),
+
+        // MARK: QOL
+        SupportedModEntry(
             id: "wavestar-radio",
             name: "Wavestar Radio (vi_radio)",
+            category: .qol,
             files: ["vi_radio.asi"],
             badge: "ViceHook · Rosetta",
             badgeColor: .orange,
             mode: "Custom In-Game Radio",
             hotkeys: "Radio Wheel (In-Game)",
             summary: "Adds custom streaming stations (Spotify, Apple Music, Deezer, Spotifast) to the in-game radio wheel via ViceHook.",
-            notes: "Leonida writes a macOS-safe vi_radio.toml (auto_update = false) to avoid winhttp.dll/secur32.dll crashes. Because Windows WinRT media session APIs (GSMTC) do not exist in Wine, use Rosetta 2 and Leonida’s built-in macOS Radio controls for live macOS Spotify / Apple Music playback.",
+            notes: "Leonida writes a macOS-safe vi_radio.toml (auto_update = false) to avoid winhttp.dll/secur32.dll crashes. Use Rosetta 2 and Leonida’s built-in macOS Radio controls for live playback.",
             githubRepo: "c4k3ss/GTA-VI-Spotify-Radio",
             githubURL: "https://github.com/c4k3ss/GTA-VI-Spotify-Radio",
             assetKeywords: ["vi_radio", "zip", "asi"]
+        ),
+        SupportedModEntry(
+            id: "vi-radio-mac-sync",
+            name: "VI Radio Mac Sync",
+            category: .qol,
+            files: ["vi_radio_mac_sync.asi"],
+            badge: "macOS Companion",
+            badgeColor: .orange,
+            mode: "Radio Sync Bridge",
+            hotkeys: "Automatic with Wavestar Radio",
+            summary: "Bridges macOS Now Playing metadata and playback state to Wavestar Radio via vi_radio_mac_nowplaying.json and vi_radio_mac_state.json.",
+            notes: "Replaces Windows-only GSMTC media APIs that do not exist in Wine.",
+            githubRepo: nil,
+            githubURL: nil,
+            assetKeywords: ["vi_radio_mac_sync", "asi"]
+        ),
+        SupportedModEntry(
+            id: "discord-rpc",
+            name: "Discord Rich Presence (vi_rpc)",
+            category: .qol,
+            files: ["vi_rpc.asi"],
+            badge: "Discord RPC",
+            badgeColor: .indigo,
+            mode: "Presence Bridge",
+            hotkeys: "Automatic",
+            summary: "Shows live game location, character (Jason/Lucia), and current radio station inside Discord.",
+            notes: "Can run through Leonida’s local macOS RPC bridge even without enabling the full VISE plugin stack.",
+            githubRepo: nil,
+            githubURL: nil,
+            assetKeywords: ["vi_rpc", "zip", "asi"]
+        ),
+        SupportedModEntry(
+            id: "brutal-fistfights",
+            name: "Brutal Fistfights VI",
+            category: .qol,
+            files: ["brutalfistfightsvi.asi"],
+            badge: "Combat QOL",
+            badgeColor: .red,
+            mode: "Single-Player",
+            hotkeys: "Automatic in melee",
+            summary: "Rebalances melee combat pacing and impact feel, configurable via BrutalFistfightsVI.ini.",
+            notes: "Drop-in ASI plugin with low CPU/memory overhead.",
+            githubRepo: nil,
+            githubURL: nil,
+            assetKeywords: ["brutalfistfights", "zip", "asi"]
+        ),
+        SupportedModEntry(
+            id: "gore-vi",
+            name: "Gore VI",
+            category: .qol,
+            files: ["gorevi.asi"],
+            badge: "Combat QOL",
+            badgeColor: .red,
+            mode: "Single-Player",
+            hotkeys: "Automatic",
+            summary: "Lightweight combat effects plugin configured via GoreVI.ini.",
+            notes: "Drop-in ASI plugin with a small memory footprint.",
+            githubRepo: nil,
+            githubURL: nil,
+            assetKeywords: ["gorevi", "zip", "asi"]
+        ),
+
+        // MARK: Graphics
+        SupportedModEntry(
+            id: "color-changer",
+            name: "Color Changer / Color Grading Mod",
+            category: .graphics,
+            files: ["colorchanger.asi"],
+            badge: "Visuals · Color",
+            badgeColor: .pink,
+            mode: "Graphics Mod",
+            hotkeys: "In-Game Hotkey / INI",
+            summary: "Adjusts scene color grading, tint, saturation, and contrast directly in-game.",
+            notes: "Drop the ASI/INI into mods/. Avoid D3D12-hooked ReShade builds on native Metal.",
+            githubRepo: nil,
+            githubURL: nil,
+            assetKeywords: ["color", "lut", "zip", "asi"]
+        ),
+
+        // MARK: Dependencies
+        SupportedModEntry(
+            id: "vicehook",
+            name: "ViceHook",
+            category: .dependencies,
+            files: ["vicehook.dll"],
+            badge: "Core Host",
+            badgeColor: .green,
+            mode: "Dependency / Loader",
+            hotkeys: "N/A",
+            summary: "Core ABI host required by Kerosene Trainer, Wavestar Radio, and ViceHook-compatible ASI mods.",
+            notes: "Recommended as part of the minimal Story Mode stack alongside Kerosene.asi.",
+            githubRepo: nil,
+            githubURL: nil,
+            assetKeywords: ["vicehook", "zip", "dll"]
+        ),
+        SupportedModEntry(
+            id: "vise-core",
+            name: "VISE Core + CrossArch Bridge",
+            category: .dependencies,
+            files: ["vise_core.dll", "vise_game_image_bridge.dll"],
+            badge: "Core Host · CrossArch",
+            badgeColor: .purple,
+            mode: "Dependency / Loader",
+            hotkeys: "N/A",
+            summary: "Core runtime for VISE plugins (`mods/plugins/vise-*.asi`, Car Labels, Vice Dealerships). Bundled bridge fixes CrossArch image discovery on WinMac v0.1.22+.",
+            notes: "Leonida automatically installs vise_game_image_bridge.dll beside vise_core.dll to prevent `0xc0000005` crashes under CrossArch.",
+            githubRepo: nil,
+            githubURL: nil,
+            assetKeywords: ["vise", "zip", "dll"]
+        ),
+        SupportedModEntry(
+            id: "vise-luau",
+            name: "VISE Luau",
+            category: .dependencies,
+            files: ["vise-luau.asi"],
+            badge: "VISE Dependency",
+            badgeColor: .purple,
+            mode: "Script Runtime",
+            hotkeys: "N/A",
+            summary: "Luau script engine plugin for VISE-based scripts such as Homestead and Discord RPC helpers.",
+            notes: "Install inside mods/plugins/. Requires vise_core.dll.",
+            githubRepo: nil,
+            githubURL: nil,
+            assetKeywords: ["vise-luau", "zip", "asi"]
+        ),
+        SupportedModEntry(
+            id: "vise-companions",
+            name: "VISE MNK / Textures / VFS",
+            category: .dependencies,
+            files: ["vise-mnk.asi", "vise-textures.asi", "vise-vfs.asi"],
+            badge: "VISE Plugins",
+            badgeColor: .purple,
+            mode: "Dependency Suite",
+            hotkeys: "N/A",
+            summary: "Supporting VISE plugins for mouse/keyboard input helpers, custom texture hooks, and virtual file overrides.",
+            notes: "Only enable the ones your active mods require on 16 GB Macs.",
+            githubRepo: nil,
+            githubURL: nil,
+            assetKeywords: ["vise", "zip", "asi"]
+        ),
+        SupportedModEntry(
+            id: "sixm",
+            name: "SixM Multiplayer Runtime",
+            category: .dependencies,
+            files: ["sixm.dll", "sixm_host.dll"],
+            badge: "Online Only",
+            badgeColor: .orange,
+            mode: "Multiplayer Runtime",
+            hotkeys: "Managed by Online tab",
+            summary: "Multiplayer client and host DLLs for online sessions. Automatically parked during solo Story Mode launches.",
+            notes: "Keep disabled in Story Mode to prevent CPU/RAM spikes and collisions with ViceHook/VISE.",
+            githubRepo: nil,
+            githubURL: nil,
+            assetKeywords: ["sixm", "zip", "dll"]
+        ),
+        SupportedModEntry(
+            id: "padbridge-xinput",
+            name: "Padbridge XInput Bridge",
+            category: .dependencies,
+            files: ["xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll"],
+            badge: "Controller Bridge",
+            badgeColor: .green,
+            mode: "USB Controller Dependency",
+            hotkeys: "Auto-starts in Same Screen",
+            summary: "Ultra-low-latency UDP XInput bridge for wired Xbox GIP & Xbox 360/XInput controllers (PowerA, PDP, Razer, GameSir, 8BitDo, Logitech).",
+            notes: "Bundled inside Leonida (Padbridge v2.1) with dynamic endpoint discovery, hot-plug reconnect, and rumble control.",
+            githubRepo: "maxzlikescode/padbridge",
+            githubURL: "https://github.com/maxzlikescode/padbridge",
+            assetKeywords: ["xinput", "dll", "zip"]
         ),
     ]
 
@@ -95,6 +412,47 @@ struct SupportedModsView: View {
                         Button("Dismiss") { downloadMessage = "" }
                             .controlSize(.mini)
                     }
+                }
+
+                // Category filter chips
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(SupportedModCategory.allCases) { category in
+                            let active = selectedCategory == category
+                            let c = count(for: category)
+                            Button {
+                                withAnimation(.easeOut(duration: 0.14)) {
+                                    selectedCategory = category
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: category.icon)
+                                        .font(.system(size: 11, weight: .semibold))
+                                    Text(category.rawValue)
+                                        .font(.caption.weight(active ? .semibold : .medium))
+                                    Text("\(c)")
+                                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(active ? Color.primary.opacity(0.85) : Color.secondary)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(
+                                            Capsule().fill(active ? Color.white.opacity(0.18) : Color.primary.opacity(0.06))
+                                        )
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    Capsule().fill(active ? Theme.accent.opacity(0.22) : Theme.cardFill)
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(active ? Theme.accent.opacity(0.6) : Theme.border, lineWidth: 0.75)
+                                )
+                                .foregroundStyle(active ? .primary : .secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 1)
                 }
 
                 // Master–Detail catalog
@@ -139,7 +497,7 @@ struct SupportedModsView: View {
                                                         .font(.subheadline.weight(active ? .semibold : .medium))
                                                         .foregroundStyle(.primary)
                                                         .lineLimit(1)
-                                                    Text(entry.badge)
+                                                    Text("\(entry.category.rawValue) · \(entry.badge)")
                                                         .font(.caption2)
                                                         .foregroundStyle(.secondary)
                                                         .lineLimit(1)
@@ -200,6 +558,7 @@ struct SupportedModsView: View {
                         HStack(spacing: 8) {
                             Text(entry.name)
                                 .font(.title3.weight(.bold))
+                            StatusBadge(text: entry.category.rawValue, color: .secondary)
                             StatusBadge(text: entry.badge, color: entry.badgeColor)
                         }
                         HStack(spacing: 6) {
@@ -248,7 +607,7 @@ struct SupportedModsView: View {
                     factBox("HOTKEYS", entry.hotkeys, icon: "keyboard")
                 }
 
-                factBox("FILES", entry.files.joined(separator: "  ·  "), icon: "doc.on.doc")
+                factBox("FILES", entry.files.isEmpty ? "Built into WinMac / Leonida" : entry.files.joined(separator: "  ·  "), icon: "doc.on.doc")
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("NOTES")
@@ -318,6 +677,9 @@ struct SupportedModsView: View {
                 return ("Script Only (Bridge Missing)", .orange, [])
             }
             return ("Not Installed", .secondary, [])
+        }
+        if entry.files.isEmpty {
+            return ("Built-In / Setup Option", .blue, [])
         }
         let matched = store.installedMods.filter { entry.files.contains($0.id) }
         if matched.isEmpty {

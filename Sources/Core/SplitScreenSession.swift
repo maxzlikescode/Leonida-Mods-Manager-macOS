@@ -149,16 +149,14 @@ final class SplitScreenSession: ObservableObject {
                 self?.ensurePadbridgeIfNeeded()
             }
         }
+        ensurePadbridgeIfNeeded()
     }
 
     private func ensurePadbridgeIfNeeded() {
         let responding = Self.isPadbridgeResponding()
-        let powerAPresent = responding || Self.isPowerAUSBPresent()
-        if powerAPresent && !responding {
+        if !responding && padbridgeProcess == nil {
+            // Bundled Padbridge v2.1 supports hot-plug auto-reconnect for every Xbox GIP & X360/XInput pad.
             startPadbridgeIfAvailable()
-        } else if !powerAPresent && padbridgeProcess != nil {
-            stopPadbridge()
-            refreshControllers()
         } else if responding && !connectedControllers.contains(where: { $0.label.contains("Padbridge") }) {
             refreshControllers()
         }
@@ -219,10 +217,10 @@ final class SplitScreenSession: ObservableObject {
             let name = ctrl.vendorName?.trimmingCharacters(in: .whitespacesAndNewlines)
             return SplitInputDevice.controller(index: idx, name: (name?.isEmpty == false ? name! : "Gamepad"))
         }
-        // Detect & auto-start bundled low-latency Padbridge for wired PowerA Xbox controllers.
+        // Detect & auto-start bundled low-latency Padbridge for wired Xbox GIP & X360/XInput controllers.
         if Self.isPadbridgeResponding() {
-            ctrls.append(.controller(index: ctrls.count, name: "PowerA Xbox (Padbridge)"))
-        } else if Self.isPowerAUSBPresent() {
+            ctrls.append(.controller(index: ctrls.count, name: "Xbox / XInput (Padbridge)"))
+        } else {
             startPadbridgeIfAvailable()
         }
         connectedControllers = ctrls
