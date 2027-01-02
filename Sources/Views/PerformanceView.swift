@@ -148,6 +148,7 @@ struct PerformanceView: View {
     @AppStorage("perfWireOverlay") private var wireOverlay = "default"
 
     @AppStorage("perfAudioCushion") private var audioCushion = "default"
+    @AppStorage("perfAudioOutputRT") private var audioOutputRT = true
     @AppStorage("perfPrewarm") private var prewarm = "auto"
     @AppStorage("perfWineRuntime") private var wineRuntime = "rosetta"
     @AppStorage("launchWithDiagnostics") private var launchWithDiagnostics = false
@@ -1239,6 +1240,18 @@ struct PerformanceView: View {
                                 ("30", "30 ms"),
                             ]
                         )
+                        Divider().opacity(0.6)
+                        Toggle(isOn: $audioOutputRT) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Real-Time Audio Output")
+                                    .font(.subheadline.weight(.medium))
+                                Text("Keeps the mixer, spatial audio buffer retry, and CoreAudio output thread on macOS real-time priority for crisp, dropout-free wired headphone audio.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
                         Divider().opacity(0.6)
                         pickerRow(
                             title: "CPU Runtime (Wine)",

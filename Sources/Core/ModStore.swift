@@ -1119,36 +1119,41 @@ final class ModStore: ObservableObject {
                 env["WINMAC_METALFX_FG_FLOW_DIV"] = "2"
             }
         }
-        // Hardware Ray Tracing (optimized for 3x/4x FG): enables real WinMac Metal RT acceleration
-        // structure optimizations (TLAS/BLAS refit, compaction, fast-trace, static skip, call coalescing).
+        // Hardware Ray Tracing: matches WinMac's tools/macos/rays.sh so real Metal RT
+        // actually activates (RAYS=1, WINMAC_METAL_RT=only, stand-ins off, RAY_SKIP=0).
         let rtMode = ud.string(forKey: "perfLightRayTracing") ?? "default"
-        if rtMode == "hwrt-lite" || rtMode == "hwrt-ultra" {
-            env["WINMAC_METAL_RT"] = "1"
+        if rtMode == "hwrt-standard" || rtMode == "hwrt-lite" || rtMode == "hwrt-ultra" {
+            env["RAYS"] = "1"
+            env["WINMAC_METAL_RT"] = "only"
             env["WINMAC_RAY_QUERIES"] = "1"
-            env["WINMAC_SHADER_CLEAN"] = "1"
-            env["WINMAC_SHADER_CLEAN_PASSES"] = "223"
-            env["WINMAC_METAL_RT_TOP_REFIT"] = (rtMode == "hwrt-ultra") ? "24" : "12"
-            env["WINMAC_METAL_RT_TOP_REFIT_NEW"] = "64"
+            env["WINMAC_RAY_SKIP"] = "0"
+            env["WINMAC_AMBIENT"] = ""
+            env["WINMAC_ALPHA_LIGHT"] = ""
+            env["WINMAC_METAL_RT_FREE"] = "1"
             env["WINMAC_METAL_RT_REFIT"] = "1"
-            env["WINMAC_METAL_RT_REBUILD_EVERY"] = (rtMode == "hwrt-ultra") ? "8" : "4"
-            env["WINMAC_METAL_RT_FAST_TRACE"] = "2"
             env["WINMAC_METAL_RT_COPY"] = "1"
             env["WINMAC_METAL_RT_COMPACT"] = "1"
-            env["WINMAC_METAL_RT_SKIP_STATIC_TLAS"] = "1"
-            env["WINMAC_METAL_RT_COALESCE_CALLS"] = "1"
-            if rtMode == "hwrt-ultra" {
-                // Skips 2nd-tier world radiance cache (~+0.9 base / +2.7 fps on 3x FG).
-                env["WINMAC_RAY_EMPTY_PROGRAMS"] = "b58eb3ca6ee46427"
-            }
-            // Keep optical flow on fast quarter-res when paired with 3x/4x FG unless user chose Crisp.
-            if (fgFactor == "3" || fgFactor == "4"), ud.string(forKey: "perfFgFlowDiv") != "2" {
-                env["WINMAC_METALFX_FG_FLOW_DIV"] = "4"
-            }
-        } else if rtMode == "hwrt-standard" {
-            env["WINMAC_METAL_RT"] = "1"
-            env["WINMAC_RAY_QUERIES"] = "1"
+            env["WINMAC_METAL_RT_ORDERED"] = "1"
+            let memBytes = ProcessInfo.processInfo.physicalMemory
+            env["WINMAC_METAL_RT_POSITIONS_MB"] = (memBytes >= 25_769_803_776) ? "512" : "256"
             env["WINMAC_SHADER_CLEAN"] = "1"
-            env["WINMAC_METAL_RT_TOP_REFIT"] = "12"
+            env["WINMAC_METAL_RT_TOP_REFIT"] = (rtMode == "hwrt-ultra") ? "24" : "12"
+            if rtMode == "hwrt-lite" || rtMode == "hwrt-ultra" {
+                env["WINMAC_SHADER_CLEAN_PASSES"] = "223"
+                env["WINMAC_METAL_RT_TOP_REFIT_NEW"] = "64"
+                env["WINMAC_METAL_RT_REBUILD_EVERY"] = (rtMode == "hwrt-ultra") ? "8" : "4"
+                env["WINMAC_METAL_RT_FAST_TRACE"] = "2"
+                env["WINMAC_METAL_RT_SKIP_STATIC_TLAS"] = "1"
+                env["WINMAC_METAL_RT_COALESCE_CALLS"] = "1"
+                if rtMode == "hwrt-ultra" {
+                    // Skips 2nd-tier world radiance cache (~+0.9 base / +2.7 fps on 3x FG).
+                    env["WINMAC_RAY_EMPTY_PROGRAMS"] = "b58eb3ca6ee46427"
+                }
+                // Keep optical flow on fast quarter-res when paired with 3x/4x FG unless user chose Crisp.
+                if (fgFactor == "3" || fgFactor == "4"), ud.string(forKey: "perfFgFlowDiv") != "2" {
+                    env["WINMAC_METALFX_FG_FLOW_DIV"] = "4"
+                }
+            }
         }
         // Inherit WinMac.app's preset by default; only override WINMAC_SET=16gb when explicitly enabled in Leonida.
         if ud.object(forKey: "perf16gbPreset") != nil {
@@ -1181,6 +1186,12 @@ final class ModStore: ObservableObject {
         applyChoice("perfDarkEdges", "WINMAC_DARK_EDGES")
         applyChoice("perfWireOverlay", "WINMAC_WIRE_OVERLAY")
         applyChoice("perfAudioCushion", "WINMAC_AUDIO_CUSHION_MS")
+        if ud.bool(forKey: "perfAudioOutputRT") {
+            env["WINMAC_AUDIO_STEADY"] = "1"
+            env["WINMAC_AUDIO_PRIORITY"] = "1"
+            env["WINMAC_AUDIO_RT"] = "1"
+            env["WINMAC_AUDIO_OUTPUT_RT"] = "1"
+        }
         applyChoice("perfPrewarm", "WINMAC_PREWARM")
         // CPU Runtime: default modded launches to Rosetta 2 explicitly so WinMac.app's vanilla
         // Native ARM64 setting is never silently inherited. Only use ARM64EC when explicitly opted in.
